@@ -1,9 +1,11 @@
 package archive
 
 import (
+	"encoding/binary"
 	"errors"
 	"runtime"
 	"runtime/debug"
+	"strings"
 	"testing"
 )
 
@@ -58,6 +60,140 @@ func TestBombs(t *testing.T) {
 				t.Errorf("refusal allocated %d bytes", d)
 			}
 		})
+	}
+}
+
+// manySymbols is a thin GPU Mach-O with n symbols.
+func manySymbols(n int) []byte {
+	m := fxMacho{cpu: CPUAppleGPU, sub: 1, ftype: FileGPUDylib,
+		secs: []fxSection{{"__TEXT", "__text", 0, make([]byte, 16)}}}
+	for i := 0; i < n; i++ {
+		m.syms = append(m.syms, fxSym{"s", uint64(i)})
+	}
+	return m.build()
+}
+
+// aliasedFat is a fat file of k slices that all point at the bytes of one image.
+func aliasedFat(img []byte, k int) []byte {
+	archs := make([]fxArch, k)
+	for i := range archs {
+		archs[i] = fxArch{CPUAppleGPU, 1, img}
+	}
+	b := fxFat(true, archs...)
+	first := binary.LittleEndian.Uint32(b[fatHeaderSize+8:])
+	for i := 1; i < k; i++ {
+		putLE32(b, fatHeaderSize+i*fatArchSize+8, first)
+	}
+	return b[:int(first)+len(img)]
+}
+
+// allocDuring returns the bytes allocated while f runs.
+func allocDuring(f func()) uint64 {
+	var before, after runtime.MemStats
+	runtime.ReadMemStats(&before)
+	f()
+	runtime.ReadMemStats(&after)
+	return after.TotalAlloc - before.TotalAlloc
+}
+
+// A fat file whose slices all alias one image must not multiply that image's
+// symbols: MaxSymbols and MaxOutput are archive-wide, not per slice.
+func TestAliasedSlicesShareTheBudget(t *testing.T) {
+	old := debug.SetMemoryLimit(64 << 20)
+	defer debug.SetMemoryLimit(old)
+
+	img := manySymbols(5000)
+	data := aliasedFat(img, 64)
+	if len(data) > 1<<20 {
+		t.Fatalf("fixture is %d bytes", len(data))
+	}
+	// 64 x 5000 = 320000 symbols, over the default archive-wide 262144.
+	var err error
+	d := allocDuring(func() { _, err = parseNoPanic(t, data, Limits{}) })
+	if !errors.Is(err, ErrLimit) {
+		t.Fatalf("default limits: err = %v, want ErrLimit", err)
+	}
+	// The refusal is bounded by the default budget, not by 64 whole slices:
+	// well under the 16 MiB the per-slice accounting let through for 1 MB.
+	if d > 16<<20 {
+		t.Errorf("refusal allocated %d bytes", d)
+	}
+	// Tight limits: refused at the third slice, with almost nothing allocated.
+	d = allocDuring(func() { _, err = parseNoPanic(t, data, Limits{MaxSymbols: 10000}) })
+	if !errors.Is(err, ErrLimit) {
+		t.Fatalf("MaxSymbols: err = %v, want ErrLimit", err)
+	}
+	if d > 1<<20 {
+		t.Errorf("MaxSymbols refusal allocated %d bytes", d)
+	}
+	// The same image alone, and twice, stays within the cap.
+	if _, err = parseNoPanic(t, aliasedFat(img, 2), Limits{MaxSymbols: 10000}); err != nil {
+		t.Fatalf("2 slices within MaxSymbols: %v", err)
+	}
+	// Records are charged to MaxOutput: 5000 Symbol records alone exceed it.
+	d = allocDuring(func() { _, err = parseNoPanic(t, img, Limits{MaxOutput: 100_000}) })
+	var e *Error
+	if !errors.As(err, &e) || e.Kind != ErrLimit || !strings.Contains(e.Detail, "symbol records") {
+		t.Fatalf("MaxOutput: err = %v, want ErrLimit on symbol records", err)
+	}
+	if d > 1<<20 {
+		t.Errorf("MaxOutput refusal allocated %d bytes", d)
+	}
+}
+
+func TestOutputBudgetStages(t *testing.T) {
+	img := defaultMacho(CPUAppleGPU, 1).build()
+	fixed := sliceRecSize + 2*sectionRecSize + 0x40 + 4 + 2*symbolRecSize
+	for _, c := range []struct {
+		name string
+		max  uint64
+		ok   bool
+		what string
+	}{
+		{"slice record", sliceRecSize - 1, false, "slice record"},
+		{"section records", sliceRecSize + 2*sectionRecSize - 1, false, "section records"},
+		{"section bytes", sliceRecSize + 2*sectionRecSize + 0x43, false, "section __TEXT,"},
+		{"symbol records", fixed - 1, false, "symbol records"},
+		{"symbol names", fixed + 10, false, "symbol names"},
+		{"exact", fixed + uint64(len("_agc.main.constant_program")+len("_agc.main")), true, ""},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			_, err := parseNoPanic(t, img, Limits{MaxOutput: c.max})
+			if c.ok {
+				if err != nil {
+					t.Fatal(err)
+				}
+				return
+			}
+			var e *Error
+			if !errors.As(err, &e) || e.Kind != ErrLimit || !strings.Contains(e.Detail, c.what) {
+				t.Fatalf("err = %v, want ErrLimit %q", err, c.what)
+			}
+		})
+	}
+}
+
+// Slice records are charged even for slices that are not parsed.
+func TestFatSliceRecordsAreCharged(t *testing.T) {
+	data := fxFat(true, fxArch{7, 0, []byte{1}}, fxArch{7, 0, []byte{1}}, fxArch{7, 0, []byte{1}})
+	if _, err := parseNoPanic(t, data, Limits{MaxOutput: 3 * sliceRecSize}); err != nil {
+		t.Fatalf("budget for exactly 3 records: %v", err)
+	}
+	_, err := parseNoPanic(t, data, Limits{MaxOutput: 3*sliceRecSize - 1})
+	var e *Error
+	if !errors.As(err, &e) || e.Kind != ErrLimit || !strings.Contains(e.Detail, "slice record") {
+		t.Fatalf("err = %v, want ErrLimit on slice record", err)
+	}
+}
+
+func TestNameLengthBoundary(t *testing.T) {
+	img := defaultMacho(CPUAppleGPU, 1).build()
+	n := uint32(len("_agc.main.constant_program"))
+	if _, err := parseNoPanic(t, img, Limits{MaxNameLen: n}); err != nil {
+		t.Fatalf("name of exactly MaxNameLen: %v", err)
+	}
+	if _, err := parseNoPanic(t, img, Limits{MaxNameLen: n - 1}); !errors.Is(err, ErrLimit) {
+		t.Fatalf("name one over MaxNameLen: %v", err)
 	}
 }
 

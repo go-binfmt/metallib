@@ -17,6 +17,12 @@ jobs:
       # -race and -count=1: a cached PASS must not stand in for this run.
       # Committed fuzz corpora replay as ordinary tests.
       - run: go test -race -count=1 ./...
+      # Bomb tests assert a refusal and an allocation bound; the soft memory
+      # limit from the environment makes an unbounded allocation visible as a
+      # collapse of this step, not of the runner.
+      - name: bomb tests under GOMEMLIMIT
+        env: { GOMEMLIMIT: 64MiB }
+        run: go test -count=1 -run 'TestBombs|TestAliasedSlicesShareTheBudget|TestNoWrapOn32Bit' ./archive
 
   # 32-bit: every offset is an int there, and a bound that is only right in 64
   # bits is the kind of bug a 64-bit lane cannot show.

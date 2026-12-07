@@ -3,8 +3,10 @@ package archive
 import (
 	"bytes"
 	"encoding/binary"
+	"errors"
 	"fmt"
 	"sort"
+	"unsafe"
 )
 
 // Magic numbers, CPU types and file types, as read with little-endian
@@ -44,10 +46,15 @@ type Limits struct {
 	MaxSlices   uint32 // fat_arch records
 	MaxCmds     uint32 // load commands per slice
 	MaxCmdsSize uint32 // sizeofcmds per slice
-	MaxSections uint32 // sections per slice
-	MaxSymbols  uint32 // symbols per slice
-	MaxNameLen  uint32 // bytes read of one symbol name
-	MaxOutput   uint64 // section bytes exposed plus symbol-name bytes copied, whole input
+	MaxSections uint32 // sections, summed over every slice of the input
+	MaxSymbols  uint32 // symbols, summed over every slice of the input
+	MaxNameLen  uint32 // bytes in one symbol name
+	// MaxOutput bounds what the result costs, summed over the whole input:
+	// section bytes exposed, plus the Go records built (Slice, Section, Symbol,
+	// at their in-memory size) and the name bytes copied. Slices of a fat file
+	// may alias the same input bytes, so every per-slice cap is also an
+	// archive-wide cap: a small input cannot multiply its claims by slice.
+	MaxOutput uint64
 }
 
 // DefaultLimits are generous for real archives (a handful of slices, a
@@ -57,7 +64,7 @@ var DefaultLimits = Limits{
 	MaxCmds:     1024,
 	MaxCmdsSize: 1 << 20,
 	MaxSections: 1024,
-	MaxSymbols:  1 << 20,
+	MaxSymbols:  1 << 18,
 	MaxNameLen:  1024,
 	MaxOutput:   1 << 26,
 }
@@ -167,8 +174,16 @@ func within(off, size, total uint64) bool { return off <= total && size <= total
 type parser struct {
 	lim    Limits
 	budget uint64
-	nsect  uint32
+	nsect  uint32 // sections so far, all slices
+	nsym   uint32 // symbols so far, all slices
 }
+
+// Sizes of the Go records the parser builds, charged to the output budget.
+const (
+	sliceRecSize   = uint64(unsafe.Sizeof(Slice{}))
+	sectionRecSize = uint64(unsafe.Sizeof(Section{})) + 32 // plus both copied names
+	symbolRecSize  = uint64(unsafe.Sizeof(Symbol{}))
+)
 
 func (p *parser) spend(n uint64, what string) error {
 	if n > p.budget {
@@ -197,6 +212,9 @@ func ParseLimits(data []byte, lim Limits) (*Archive, error) {
 	case FatMagicBE:
 		order = binary.BigEndian
 	case MachMagic64:
+		if err := p.spend(sliceRecSize, "slice record"); err != nil {
+			return nil, err
+		}
 		s, err := p.slice(data, 0, total, 0, 0)
 		if err != nil {
 			return nil, err
@@ -228,11 +246,16 @@ func ParseLimits(data []byte, lim Limits) (*Archive, error) {
 		if !within(off, size, total) {
 			return nil, fail(ErrBounds, "slice %d: offset %d size %d, input %d", i, off, size, total)
 		}
+		if err := p.spend(sliceRecSize, "slice record"); err != nil {
+			return nil, err
+		}
 		s := &Slice{ArchCPUType: cpu, ArchCPUSubtype: sub, Offset: off, Size: size}
 		if isGPU(cpu) {
 			var err error
 			if s, err = p.slice(data[off:off+size], off, size, cpu, sub); err != nil {
-				e := err.(*Error)
+				// Every refusal below slice is built by fail, so it is an *Error.
+				var e *Error
+				_ = errors.As(err, &e)
 				return nil, &Error{Kind: e.Kind, Detail: fmt.Sprintf("slice %d: %s", i, e.Detail)}
 			}
 		}
@@ -335,6 +358,9 @@ func (p *parser) segment(s *Slice, img, body []byte) error {
 		return fail(ErrLimit, "more than %d sections", p.lim.MaxSections)
 	}
 	p.nsect += uint32(nsects)
+	if err := p.spend(nsects*sectionRecSize, "section records"); err != nil {
+		return err
+	}
 	size := uint64(len(img))
 	for i := uint64(0); i < nsects; i++ {
 		r := body[segCmdSize+i*sectSize:]
@@ -367,8 +393,8 @@ func (p *parser) symbols(s *Slice, img, body []byte) error {
 	symoff, nsyms := uint64(le.Uint32(body[8:])), uint64(le.Uint32(body[12:]))
 	stroff, strsize := uint64(le.Uint32(body[16:])), uint64(le.Uint32(body[20:]))
 	size := uint64(len(img))
-	if nsyms > uint64(p.lim.MaxSymbols) {
-		return fail(ErrLimit, "%d symbols (max %d)", nsyms, p.lim.MaxSymbols)
+	if nsyms > uint64(p.lim.MaxSymbols-p.nsym) {
+		return fail(ErrLimit, "more than %d symbols", p.lim.MaxSymbols)
 	}
 	if !within(symoff, nsyms*nlistSize, size) {
 		return fail(ErrBounds, "symbol table: offset %d, %d symbols, slice %d", symoff, nsyms, size)
@@ -377,6 +403,10 @@ func (p *parser) symbols(s *Slice, img, body []byte) error {
 		return fail(ErrBounds, "string table: offset %d size %d, slice %d", stroff, strsize, size)
 	}
 	strs := img[stroff : stroff+strsize]
+	p.nsym += uint32(nsyms)
+	if err := p.spend(nsyms*symbolRecSize, "symbol records"); err != nil {
+		return err
+	}
 	s.Symbols = make([]Symbol, 0, nsyms)
 	for i := uint64(0); i < nsyms; i++ {
 		r := img[symoff+i*nlistSize:]
@@ -385,12 +415,18 @@ func (p *parser) symbols(s *Slice, img, body []byte) error {
 			return fail(ErrBounds, "symbol %d: name offset %d, string table %d", i, strx, strsize)
 		}
 		name := strs[strx:]
-		if uint64(len(name)) > uint64(p.lim.MaxNameLen) {
-			name = name[:p.lim.MaxNameLen]
+		// Look at most MaxNameLen+1 bytes: a longer scan per symbol would be
+		// quadratic in the string table.
+		long := uint64(len(name)) > uint64(p.lim.MaxNameLen)
+		if long {
+			name = name[:uint64(p.lim.MaxNameLen)+1]
 		}
 		end := bytes.IndexByte(name, 0)
+		if end < 0 && long {
+			return fail(ErrLimit, "symbol %d: name longer than %d bytes", i, p.lim.MaxNameLen)
+		}
 		if end < 0 {
-			return fail(ErrBounds, "symbol %d: name not terminated within %d bytes", i, len(name))
+			return fail(ErrBounds, "symbol %d: name not terminated in the string table", i)
 		}
 		if err := p.spend(uint64(end), "symbol names"); err != nil {
 			return err

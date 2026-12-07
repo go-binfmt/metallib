@@ -250,9 +250,8 @@ func TestRefusals(t *testing.T) {
 			end := int(binary.LittleEndian.Uint32(b[symtab+16:])) + int(binary.LittleEndian.Uint32(b[symtab+20:]))
 			b[end-1] = 'x'
 		}), Limits{}, ErrBounds},
-		{"symbol name over MaxNameLen", good, Limits{MaxNameLen: 4}, ErrBounds},
+		{"symbol name over MaxNameLen", good, Limits{MaxNameLen: 4}, ErrLimit},
 		{"total output over limit", good, Limits{MaxOutput: 0x20}, ErrLimit},
-		{"symbol-name output over limit", good, Limits{MaxOutput: 0x40 + 4 + 10}, ErrLimit},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {

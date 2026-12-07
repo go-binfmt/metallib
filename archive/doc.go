@@ -27,8 +27,20 @@
 // uint64 arithmetic so that 32-bit builds cannot wrap. Counts and sizes are
 // capped by [Limits]; every refusal is an [*Error] wrapping one of the Err*
 // sentinels, so callers use errors.Is. Sections and function code are
-// sub-slices of the input, never copies; only symbol names are copied, and
-// they are charged against Limits.MaxOutput.
+// sub-slices of the input, never copies; symbol names are copied. Slices of a
+// fat file may alias the same input bytes, so the section and symbol counts
+// and Limits.MaxOutput (section bytes, symbol-name bytes and the Slice,
+// Section and Symbol records themselves) are archive-wide budgets, charged
+// before each allocation.
+//
+// # Policy on malformed content
+//
+// A malformed symbol (name offset outside the string table, unterminated or
+// over-long name) refuses the whole archive. The reference extractor skips
+// such a symbol; this parser does not, because a caller that gets an archive
+// back may treat its function list as complete, and a silently missing
+// function is worse than a refusal. A fat file with no GPU slice parses
+// (Slices lists them with Parsed false); a thin non-GPU Mach-O is ErrNotGPU.
 //
 // # Fixtures
 //
