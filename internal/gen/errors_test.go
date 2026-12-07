@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/go-binfmt/metallib/isa"
 )
@@ -24,7 +25,6 @@ func TestParseErrorsNameTheirCause(t *testing.T) {
 	}
 	enc := func(body string) string { return `<isa><encoding name="e">` + body + `</encoding></isa>` }
 	cases := []struct{ name, doc, want string }{
-		{"malformed", `<isa><x></y></isa>`, "element"},
 		{"empty", ``, "empty document"},
 		{"ins-no-length", `<isa><ins name="a"/></isa>`, `lacks attribute "length"`},
 		{"ins-no-name", `<isa><ins length="2"/></isa>`, `lacks attribute "name"`},
@@ -120,7 +120,7 @@ func TestCommandErrors(t *testing.T) {
 	dir := t.TempDir()
 	bad := filepath.Join(dir, "bad.xml")
 	good := filepath.Join(dir, "good.xml")
-	if err := os.WriteFile(bad, []byte(`<isa><x></y></isa>`), 0o644); err != nil {
+	if err := os.WriteFile(bad, []byte(`<isa><ins length="2"/></isa>`), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(good, []byte(`<isa><ins name="a" length="2"/></isa>`), 0o644); err != nil {
@@ -136,8 +136,8 @@ func TestCommandErrors(t *testing.T) {
 	if err := run(filepath.Join(dir, "none.xml"), "p"); err == nil || !strings.Contains(err.Error(), "no such file") {
 		t.Errorf("missing input: %v", err)
 	}
-	if err := run(bad, "p"); err == nil || !strings.Contains(err.Error(), "element") {
-		t.Errorf("malformed input: %v", err)
+	if err := run(bad, "p"); err == nil || !strings.Contains(err.Error(), "lacks attribute") {
+		t.Errorf("invalid input: %v", err)
 	}
 	if err := run(good, "not a package"); err == nil || !strings.Contains(err.Error(), "formatting output") {
 		t.Errorf("bad package: %v", err)
@@ -160,5 +160,24 @@ func TestParserRefusesBeforeValidate(t *testing.T) {
 		if err == nil || !strings.HasPrefix(err.Error(), c.prefix) || !strings.Contains(err.Error(), c.want) {
 			t.Errorf("%s: %v, want prefix %q and %q", name, err, c.prefix, c.want)
 		}
+	}
+}
+
+// A malformed document must come back as an error, not loop: the decoder's
+// syntax error is sticky, so ignoring it would spin forever. The parse runs in
+// a goroutine so that a regression fails this test instead of hanging the suite.
+func TestMalformedXMLDoesNotSpin(t *testing.T) {
+	done := make(chan error, 1)
+	go func() {
+		_, err := readTree(strings.NewReader(`<isa><x></y></isa>`))
+		done <- err
+	}()
+	select {
+	case err := <-done:
+		if err == nil || !strings.Contains(err.Error(), "element") {
+			t.Fatalf("got %v", err)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("readTree did not return on malformed input")
 	}
 }
