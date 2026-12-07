@@ -152,7 +152,10 @@ func (d *Decoder) AppendDecode(dst, code []byte) ([]byte, int, error) {
 	}
 
 	if len(dst)-start > MaxTextBytes {
-		dst, err = dst[:start+MaxTextBytes], ErrOperand // enforce the documented bound
+		dst = dst[:start+MaxTextBytes] // enforce the documented bound
+		if err == nil {
+			err = ErrOperand
+		}
 	}
 	if r.And(notWord(ins.Known)) != (Word{}) && err == nil {
 		err = ErrUnknownBits

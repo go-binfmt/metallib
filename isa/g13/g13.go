@@ -7,7 +7,7 @@ package g13
 import (
 	"sync"
 
-	"github.com/go-binfmt/metallib/isa"
+	"github.com/go-macos/metallib/isa"
 )
 
 var (

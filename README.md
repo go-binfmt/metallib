@@ -5,6 +5,15 @@ GPU (AGX) machine code, aiming at every M-series generation.
 
 First consumer: [go-blas/ozakimetal#8](https://github.com/go-blas/ozakimetal/issues/8).
 
+## Install
+
+```sh
+go get github.com/go-macos/metallib@latest
+```
+
+The module moved from `github.com/go-binfmt/metallib` (v0.1.0) to
+`github.com/go-macos/metallib` (v0.2.0 onwards): update your imports.
+
 ## Status
 
 Early (milestone 1). Nothing is released yet.

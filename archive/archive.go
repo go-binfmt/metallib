@@ -184,7 +184,7 @@ type parser struct {
 const (
 	sliceRecSize   = uint64(unsafe.Sizeof(Slice{}))
 	sectionRecSize = uint64(unsafe.Sizeof(Section{})) + 32 // plus both copied names
-	symbolRecSize  = uint64(unsafe.Sizeof(Symbol{})) + 4   // plus its entry in the per-section index
+	symbolRecSize  = uint64(unsafe.Sizeof(Symbol{}))
 )
 
 func (p *parser) spend(n uint64, what string) error {
@@ -502,6 +502,10 @@ func (s *Slice) Functions(segment, name string) ([]Function, error) {
 	}
 	if uint64(len(sec.Data)) < sec.Size {
 		return nil, fail(ErrFormat, "section %s,%s has %d bytes of data for size %d", segment, name, len(sec.Data), sec.Size)
+	}
+	if si+1 > 255 {
+		// n_sect is one byte: no symbol can name this section.
+		return []Function{}, nil
 	}
 	type cand struct {
 		idx int

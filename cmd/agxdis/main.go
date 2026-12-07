@@ -17,8 +17,8 @@ import (
 
 	"github.com/go-hamadryad/hamadryad/cobra"
 
-	"github.com/go-binfmt/metallib/isa"
-	"github.com/go-binfmt/metallib/isa/g13"
+	"github.com/go-macos/metallib/isa"
+	"github.com/go-macos/metallib/isa/g13"
 )
 
 var osExit = os.Exit
@@ -123,13 +123,14 @@ func disassemble(out io.Writer, code []byte) (err error) {
 			break
 		}
 	}
+	var errs []error
 	if bad > 0 {
-		return fmt.Errorf("%d instruction(s) unknown, truncated or not fully understood", bad)
+		errs = append(errs, fmt.Errorf("%d instruction(s) unknown, truncated or not fully understood", bad))
 	}
 	if leftover > 0 {
-		return fmt.Errorf("%d byte(s) after the trap were not disassembled", leftover)
+		errs = append(errs, fmt.Errorf("%d byte(s) after the trap were not disassembled", leftover))
 	}
-	return nil
+	return errors.Join(errs...)
 }
 
 func main() {

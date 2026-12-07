@@ -1,4 +1,4 @@
-module github.com/go-binfmt/metallib
+module github.com/go-macos/metallib
 
 go 1.27.4
 
