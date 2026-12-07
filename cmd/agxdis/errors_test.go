@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"errors"
 	"io"
 	"strings"
@@ -59,6 +60,16 @@ func TestStdinReadError(t *testing.T) {
 	cmd.SetOut(io.Discard)
 	cmd.SetErr(io.Discard)
 	if err := cmd.Execute(); err == nil || err.Error() != "boom" {
+		t.Fatalf("%v", err)
+	}
+}
+
+// A write failure that surfaces while the listing is still being produced
+// (the bufio buffer filled up) stops it there: the unknown instruction that
+// follows must not replace the write error with its own.
+func TestWriteErrorStopsTheListing(t *testing.T) {
+	code := append(bytes.Repeat([]byte{0x88, 0x00}, 1000), 0xff, 0xff)
+	if err := disassemble(failWriter{}, code); err == nil || err.Error() != "disk full" {
 		t.Fatalf("%v", err)
 	}
 }
