@@ -54,6 +54,26 @@ jobs:
           path: archive/testdata/fuzz
           if-no-files-found: ignore
 
+  # The decoder reads untrusted machine code: fuzz it for a short while on
+  # every run; the committed corpus replays in the test lane.
+  fuzz-isa:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with: { go-version: '1.27.4' }
+      - run: go test ./isa/g13 -fuzz '^FuzzDecode$' -fuzztime 30s
+
+  # v1.1.4 crashes under Go 1.27; v1.10.0 or later is required.
+  govulncheck:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with: { go-version: '1.27.4' }
+      - run: go install golang.org/x/vuln/cmd/govulncheck@v1.10.0
+      - run: govulncheck ./...
+
   build:
     runs-on: ubuntu-latest
     strategy:

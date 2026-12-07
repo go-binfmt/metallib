@@ -12,8 +12,8 @@ Early (milestone 1). Nothing is released yet.
 | Piece | State |
 |---|---|
 | `archive`: Metal binary-archive container (fat header, Mach-O GPU slices, sections, symbols) | implemented (PR 2): bounded parser, fuzz target; tested on hand-built fixtures only, no real archive yet |
-| `isa` + generator: G13 (M1) decode tables from Mesa's `AGX2.xml`, checked against its 555 golden cases | planned, PR 3 |
-| `cmd/agxdis`: command-line disassembler | planned, PR 3 |
+| `isa` + generator: G13 (M1) decode tables from Mesa's `AGX2.xml`, checked against its 555 golden cases | done (555/555), PR 3 |
+| `cmd/agxdis`: command-line disassembler (raw bytes or `--hex`) | done, PR 3 |
 | G15 (M3) subset: length table, `imadd`, `iadd`, `ffma`, `fmadd` | planned, PR 4 |
 | G14 (M2), G16 (M4) | research: no public ISA description for G16 |
 
@@ -33,6 +33,16 @@ The instruction tables and golden test cases derive from:
   Copyright (c) 2021 Dougall Johnson.
 - TellowKrinkle/applegpu, branch `M3` (G15 encodings), BSD-3-Clause, carrying the same Dougall Johnson notice (its M3 commits are by
 TellowKrinkle and co-authors).
+
+`cmd/agxdis` follows the listing layout of dougallj/applegpu: binary
+distributions of it must reproduce the BSD-3-Clause notice (clause 2), which is
+in [NOTICE](NOTICE): ship that file with any binary. `agxdis --help` names both
+copyright holders.
+
+`agxdis` stops after a `trap` instruction. Bytes that follow it are not
+disassembled: their count goes to standard error and the exit status is
+non-zero, as it is for any unknown, truncated or not fully understood
+instruction.
 
 The full licence texts are in [NOTICE](NOTICE). Apple's headers and
 documentation are not vendored: the container structures are re-declared in Go
