@@ -503,10 +503,6 @@ func (s *Slice) Functions(segment, name string) ([]Function, error) {
 	if uint64(len(sec.Data)) < sec.Size {
 		return nil, fail(ErrFormat, "section %s,%s has %d bytes of data for size %d", segment, name, len(sec.Data), sec.Size)
 	}
-	if si+1 > 255 {
-		// n_sect is one byte: no symbol can name this section.
-		return []Function{}, nil
-	}
 	type cand struct {
 		idx int
 		off uint64
