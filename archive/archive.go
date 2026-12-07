@@ -385,6 +385,11 @@ func (p *parser) segment(s *Slice, img, body []byte) error {
 			Addr: le.Uint64(r[32:]), Size: le.Uint64(r[40:]),
 			Offset: le.Uint32(r[48:]), Flags: le.Uint32(r[64:]),
 		}
+		// Section looks sections up by name: a duplicate would make one of
+		// them unreachable and let a caller re-process the other once per copy.
+		if _, dup := s.sectionIndex(sec.Segment, sec.Name); dup {
+			return fail(ErrFormat, "duplicate section %s,%s", sec.Segment, sec.Name)
+		}
 		if sec.Addr+sec.Size < sec.Addr {
 			return fail(ErrBounds, "section %s,%s: address range overflows", sec.Segment, sec.Name)
 		}

@@ -3,6 +3,7 @@ package archive
 import (
 	"encoding/binary"
 	"errors"
+	"fmt"
 	"runtime"
 	"runtime/debug"
 	"strings"
@@ -24,13 +25,22 @@ func TestBombs(t *testing.T) {
 	// beyond MaxOutput although the file is small.
 	m := fxMacho{cpu: CPUAppleGPU, ftype: FileGPUDylib, syms: []fxSym{{"s", 0}}}
 	for i := 0; i < 1000; i++ {
-		m.secs = append(m.secs, fxSection{"__TEXT", "__text", 0, make([]byte, 1024)})
+		m.secs = append(m.secs, fxSection{"__TEXT", fmt.Sprintf("t%d", i), 0, make([]byte, 1024)})
 	}
 	overlap := m.build()
 	for i := range m.secs {
 		putLE32(overlap, offSect(i)+48, 0)
 		putLE64(overlap, offSect(i)+40, uint64(len(overlap)))
 	}
+
+	// 1024 sections all called __TEXT,__text, each over the same symbols: a
+	// caller looping over Sections would re-run Functions on the first one 1024
+	// times. Duplicate names are refused at parse.
+	ds := fxMacho{cpu: CPUAppleGPU, ftype: FileGPUDylib, syms: []fxSym{{"s", 0}}}
+	for i := 0; i < 1024; i++ {
+		ds.secs = append(ds.secs, fxSection{"__TEXT", "__text", 0, make([]byte, 16)})
+	}
+	sameNames := ds.build()
 
 	cases := []struct {
 		name string
@@ -44,6 +54,7 @@ func TestBombs(t *testing.T) {
 		{"4G symbols, limit lifted", func() []byte { b := append([]byte(nil), good...); putLE32(b, symtab+12, 0xffff_ffff); return b }(), Limits{MaxSymbols: 0xffff_ffff}, ErrBounds},
 		{"4G sections, limit lifted", func() []byte { b := append([]byte(nil), good...); putLE32(b, offNsects, 0xffff_ffff); return b }(), Limits{MaxSections: 0xffff_ffff}, ErrBounds},
 		{"aliasing sections", overlap, Limits{}, ErrLimit},
+		{"1024 sections named alike", sameNames, Limits{}, ErrFormat},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {

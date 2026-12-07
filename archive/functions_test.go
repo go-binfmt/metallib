@@ -110,6 +110,29 @@ func TestFunctionsShortData(t *testing.T) {
 	}
 }
 
+func TestDuplicateSectionNames(t *testing.T) {
+	two := func(seg1, name1, seg2, name2 string) []byte {
+		m := fxMacho{cpu: CPUAppleGPU, sub: 1, ftype: FileGPUDylib, syms: []fxSym{{"s", 0}},
+			secs: []fxSection{{seg1, name1, 0, make([]byte, 16)}, {seg2, name2, 0, make([]byte, 16)}}}
+		return m.build()
+	}
+	_, err := parseNoPanic(t, two("__TEXT", "a", "__TEXT", "a"), Limits{})
+	if !errors.Is(err, ErrFormat) || !strings.Contains(err.Error(), "duplicate section __TEXT,a") {
+		t.Fatalf("same segment and name: err = %v", err)
+	}
+	// Only the pair is a key: the same name in another segment, or another
+	// name in the same segment, is fine.
+	for _, d := range [][4]string{{"__TEXT", "a", "__DATA", "a"}, {"__TEXT", "a", "__TEXT", "b"}} {
+		if _, err := parseNoPanic(t, two(d[0], d[1], d[2], d[3]), Limits{}); err != nil {
+			t.Errorf("%v: %v", d, err)
+		}
+	}
+	// The same image in two fat slices is two slices, not duplicate sections.
+	if _, err := parseNoPanic(t, aliasedFat(two("__TEXT", "a", "__TEXT", "b"), 2), Limits{}); err != nil {
+		t.Errorf("aliased slices: %v", err)
+	}
+}
+
 func TestSliceErrKeepsNonErrors(t *testing.T) {
 	plain := errors.New("plain")
 	if got := sliceErr(3, plain); got != plain {

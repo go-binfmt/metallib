@@ -41,6 +41,8 @@
 // back may treat its function list as complete, and a silently missing
 // function is worse than a refusal. A fat file with no GPU slice parses
 // (Slices lists them with Parsed false); a thin non-GPU Mach-O is ErrNotGPU.
+// Two sections of one slice with the same segment and name are ErrFormat:
+// sections are looked up by that pair, so a duplicate would be unreachable.
 //
 // # Fixtures
 //
