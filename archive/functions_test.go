@@ -61,8 +61,9 @@ func TestFunctionCodeCapacityIsCapped(t *testing.T) {
 	}
 }
 
-// Listing the functions of every section costs O(symbols) in all: with many
-// sections whose ranges overlap and many symbols, each symbol is returned once.
+// With many sections whose ranges overlap and many symbols, each symbol is
+// returned once, and listing every section allocates in proportion to the
+// functions returned, not to sections times symbols.
 func TestFunctionsCostIsBoundedBySymbols(t *testing.T) {
 	const nsec, nsym = 200, 20000
 	m := fxMacho{cpu: CPUAppleGPU, sub: 1, ftype: FileGPUDylib}
@@ -130,6 +131,59 @@ func TestDuplicateSectionNames(t *testing.T) {
 	// The same image in two fat slices is two slices, not duplicate sections.
 	if _, err := parseNoPanic(t, aliasedFat(two("__TEXT", "a", "__TEXT", "b"), 2), Limits{}); err != nil {
 		t.Errorf("aliased slices: %v", err)
+	}
+}
+
+// Sections and Symbols are exported and writable: Functions reads them as they
+// are now, so filtering, clearing or prepending after Parse neither panics nor
+// returns stale results.
+func TestFunctionsAfterCallerEdits(t *testing.T) {
+	m := fxMacho{cpu: CPUAppleGPU, sub: 1, ftype: FileGPUDylib,
+		syms: []fxSym{{"a", 0}, {"b", 8}},
+		secs: []fxSection{{"__TEXT", "__text", 0, make([]byte, 16)}}}
+	img := m.build()
+	parse := func() *Slice {
+		a, err := Parse(img)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return a.Slices[0]
+	}
+	names := func(s *Slice) string {
+		f, err := s.Functions("__TEXT", "__text")
+		if err != nil {
+			t.Fatal(err)
+		}
+		var out []string
+		for _, x := range f {
+			out = append(out, x.Name)
+		}
+		return strings.Join(out, ",")
+	}
+	if got := names(parse()); got != "a,b" {
+		t.Fatalf("as parsed: %q", got)
+	}
+	s := parse()
+	s.Symbols = s.Symbols[1:]
+	if got := names(s); got != "b" {
+		t.Errorf("filtered: %q", got)
+	}
+	s = parse()
+	s.Symbols = nil
+	if got := names(s); got != "" {
+		t.Errorf("cleared: %q", got)
+	}
+	s = parse()
+	s.Symbols[0], s.Symbols[1] = s.Symbols[1], s.Symbols[0]
+	if got := names(s); got != "a,b" {
+		t.Errorf("reordered: %q", got)
+	}
+	// A section prepended shifts n_sect: the symbols then name the new first
+	// section, which is not __text, so nothing is listed rather than panicking.
+	s = parse()
+	s.Sections = append([]Section{{Segment: "__X", Name: "__y"}}, s.Sections...)
+	if got := names(s); got != "" {
+		t.Errorf("prepended section: %q", got)
 	}
 }
 

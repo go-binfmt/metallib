@@ -43,6 +43,10 @@
 // (Slices lists them with Parsed false); a thin non-GPU Mach-O is ErrNotGPU.
 // Two sections of one slice with the same segment and name are ErrFormat:
 // sections are looked up by that pair, so a duplicate would be unreachable.
+// Functions selects a section's symbols by their section number (n_sect),
+// whereas the reference extractor selects by address alone: a symbol whose
+// n_sect names another section, or none (n_sect 0, as for absolute symbols), is
+// not listed here although the extractor would list it.
 //
 // # Fixtures
 //

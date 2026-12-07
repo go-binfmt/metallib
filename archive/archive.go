@@ -122,12 +122,6 @@ type Slice struct {
 
 	Sections []Section
 	Symbols  []Symbol
-
-	// bySect[i] lists the indexes into Symbols of the defined, non-debugger
-	// symbols whose n_sect is section i+1. Built by Parse, so that listing the
-	// functions of every section costs O(symbols) in all, not per section. Nil
-	// on a hand-built Slice: Functions then scans Symbols for the same rule.
-	bySect [][]uint32
 }
 
 // IsGPU reports whether the slice's cputype is one of the four GPU types.
@@ -429,7 +423,6 @@ func (p *parser) symbols(s *Slice, img, body []byte) error {
 		return err
 	}
 	s.Symbols = make([]Symbol, 0, nsyms)
-	s.bySect = make([][]uint32, len(s.Sections))
 	for i := uint64(0); i < nsyms; i++ {
 		r := img[symoff+i*nlistSize:]
 		strx := uint64(le.Uint32(r))
@@ -456,9 +449,6 @@ func (p *parser) symbols(s *Slice, img, body []byte) error {
 		y := Symbol{
 			Name: string(name[:end]), Type: r[4], Sect: r[5],
 			Desc: le.Uint16(r[6:]), Value: le.Uint64(r[8:]),
-		}
-		if y.inSection(len(s.Sections)) {
-			s.bySect[y.Sect-1] = append(s.bySect[y.Sect-1], uint32(len(s.Symbols)))
 		}
 		s.Symbols = append(s.Symbols, y)
 	}
@@ -496,8 +486,9 @@ func (s *Slice) Section(segment, name string) (*Section, bool) {
 // padding is trimmed. Only symbols whose n_sect names this section count:
 // debugger and undefined symbols are ignored, and so is a symbol of another
 // section whose address happens to fall in this one's range. A symbol thus
-// belongs to at most one section, and listing every section's functions costs
-// O(symbols) in all. Symbols sharing an address share the same Code; each Code
+// belongs to at most one section. Functions reads the current Sections and
+// Symbols, so a caller may filter or reorder them; each call costs O(symbols)
+// and no hidden index is kept. Symbols sharing an address share the same Code; each Code
 // has its capacity capped at its length, so appending to one cannot overwrite
 // the next function or the input.
 func (s *Slice) Functions(segment, name string) ([]Function, error) {
@@ -524,14 +515,8 @@ func (s *Slice) Functions(segment, name string) ([]Function, error) {
 			c = append(c, cand{i, y.Value - sec.Addr})
 		}
 	}
-	if s.bySect != nil {
-		for _, i := range s.bySect[si] {
-			add(int(i))
-		}
-	} else {
-		for i := range s.Symbols {
-			add(i)
-		}
+	for i := range s.Symbols {
+		add(i)
 	}
 	sort.SliceStable(c, func(a, b int) bool { return c[a].off < c[b].off })
 	out := make([]Function, len(c))
