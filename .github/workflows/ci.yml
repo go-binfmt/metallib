@@ -17,6 +17,12 @@ jobs:
       # -race and -count=1: a cached PASS must not stand in for this run.
       # Committed fuzz corpora replay as ordinary tests.
       - run: go test -race -count=1 ./...
+      # Bomb tests assert a refusal and an allocation bound (TotalAlloc); those
+      # assertions are the guard. GOMEMLIMIT is only a soft limit that keeps the
+      # runner healthy while they run, it never makes an allocation fail.
+      - name: bomb tests under GOMEMLIMIT
+        env: { GOMEMLIMIT: 64MiB }
+        run: go test -count=1 -run 'TestBombs|TestAliasedSlicesShareTheBudget|TestNoWrapOn32Bit' ./archive
 
   # 32-bit: every offset is an int there, and a bound that is only right in 64
   # bits is the kind of bug a 64-bit lane cannot show.
@@ -29,6 +35,24 @@ jobs:
       - name: go test (GOARCH=386)
         env: { GOARCH: '386', CGO_ENABLED: '0' }
         run: go test -count=1 ./...
+
+  # The committed corpus replays in `test`; this lane looks for new inputs.
+  fuzz:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with: { go-version: '1.27.4' }
+      - run: go test -run '^$' -fuzz '^FuzzParse$' -fuzztime 30s ./archive
+      # A crasher is written to archive/testdata/fuzz on the runner; keep it so
+      # the failure can be reproduced and added to the committed corpus.
+      - name: keep crash inputs
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: fuzz-crashers
+          path: archive/testdata/fuzz
+          if-no-files-found: ignore
 
   build:
     runs-on: ubuntu-latest
