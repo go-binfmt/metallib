@@ -11,7 +11,7 @@ Early (milestone 1). Nothing is released yet.
 
 | Piece | State |
 |---|---|
-| `archive`: Metal binary-archive container (fat header, Mach-O GPU slices, sections, symbols) | planned, PR 2 |
+| `archive`: Metal binary-archive container (fat header, Mach-O GPU slices, sections, symbols) | implemented (PR 2): bounded parser, fuzz target; tested on hand-built fixtures only, no real archive yet |
 | `isa` + generator: G13 (M1) decode tables from Mesa's `AGX2.xml`, checked against its 555 golden cases | planned, PR 3 |
 | `cmd/agxdis`: command-line disassembler | planned, PR 3 |
 | G15 (M3) subset: length table, `imadd`, `iadd`, `ffma`, `fmadd` | planned, PR 4 |

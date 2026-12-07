@@ -30,6 +30,15 @@ jobs:
         env: { GOARCH: '386', CGO_ENABLED: '0' }
         run: go test -count=1 ./...
 
+  # The committed corpus replays in `test`; this lane looks for new inputs.
+  fuzz:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with: { go-version: '1.27.4' }
+      - run: go test -run '^$' -fuzz '^FuzzParse$' -fuzztime 30s ./archive
+
   build:
     runs-on: ubuntu-latest
     strategy:
