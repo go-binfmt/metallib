@@ -52,8 +52,10 @@ type Limits struct {
 	// MaxOutput bounds what the result costs, summed over the whole input:
 	// section bytes exposed, plus the Go records built (Slice, Section, Symbol,
 	// at their in-memory size) and the name bytes copied. Slices of a fat file
-	// may alias the same input bytes, so every per-slice cap is also an
-	// archive-wide cap: a small input cannot multiply its claims by slice.
+	// may alias the same input bytes, so MaxSections, MaxSymbols and this cap
+	// are archive-wide: a small input cannot multiply its claims by slice.
+	// MaxCmds and MaxCmdsSize stay per slice (at most MaxSlices x MaxCmds
+	// iterations of a trivial loop).
 	MaxOutput uint64
 }
 
@@ -120,6 +122,12 @@ type Slice struct {
 
 	Sections []Section
 	Symbols  []Symbol
+
+	// bySect[i] lists the indexes into Symbols of the defined, non-debugger
+	// symbols whose n_sect is section i+1. Built by Parse, so that listing the
+	// functions of every section costs O(symbols) in all, not per section. Nil
+	// on a hand-built Slice: Functions then scans Symbols for the same rule.
+	bySect [][]uint32
 }
 
 // IsGPU reports whether the slice's cputype is one of the four GPU types.
@@ -182,7 +190,7 @@ type parser struct {
 const (
 	sliceRecSize   = uint64(unsafe.Sizeof(Slice{}))
 	sectionRecSize = uint64(unsafe.Sizeof(Section{})) + 32 // plus both copied names
-	symbolRecSize  = uint64(unsafe.Sizeof(Symbol{}))
+	symbolRecSize  = uint64(unsafe.Sizeof(Symbol{})) + 4   // plus its entry in the per-section index
 )
 
 func (p *parser) spend(n uint64, what string) error {
@@ -253,15 +261,23 @@ func ParseLimits(data []byte, lim Limits) (*Archive, error) {
 		if isGPU(cpu) {
 			var err error
 			if s, err = p.slice(data[off:off+size], off, size, cpu, sub); err != nil {
-				// Every refusal below slice is built by fail, so it is an *Error.
-				var e *Error
-				_ = errors.As(err, &e)
-				return nil, &Error{Kind: e.Kind, Detail: fmt.Sprintf("slice %d: %s", i, e.Detail)}
+				return nil, sliceErr(i, err)
 			}
 		}
 		a.Slices = append(a.Slices, s)
 	}
 	return a, nil
+}
+
+// sliceErr names slice i in a refusal. Every refusal below slice is built by
+// fail, so it is an *Error; anything else is returned as it is rather than
+// dereferenced.
+func sliceErr(i uint32, err error) error {
+	var e *Error
+	if !errors.As(err, &e) {
+		return err
+	}
+	return &Error{Kind: e.Kind, Detail: fmt.Sprintf("slice %d: %s", i, e.Detail)}
 }
 
 // slice parses one Mach-O image.
@@ -408,6 +424,7 @@ func (p *parser) symbols(s *Slice, img, body []byte) error {
 		return err
 	}
 	s.Symbols = make([]Symbol, 0, nsyms)
+	s.bySect = make([][]uint32, len(s.Sections))
 	for i := uint64(0); i < nsyms; i++ {
 		r := img[symoff+i*nlistSize:]
 		strx := uint64(le.Uint32(r))
@@ -431,49 +448,84 @@ func (p *parser) symbols(s *Slice, img, body []byte) error {
 		if err := p.spend(uint64(end), "symbol names"); err != nil {
 			return err
 		}
-		s.Symbols = append(s.Symbols, Symbol{
+		y := Symbol{
 			Name: string(name[:end]), Type: r[4], Sect: r[5],
 			Desc: le.Uint16(r[6:]), Value: le.Uint64(r[8:]),
-		})
+		}
+		if y.inSection(len(s.Sections)) {
+			s.bySect[y.Sect-1] = append(s.bySect[y.Sect-1], uint32(len(s.Symbols)))
+		}
+		s.Symbols = append(s.Symbols, y)
 	}
 	return nil
 }
 
-// Section returns the section named segment,name.
-func (s *Slice) Section(segment, name string) (*Section, bool) {
+// inSection reports whether y is a defined, non-debugger symbol of one of the
+// nsect sections of its slice (n_sect is 1-based).
+func (y *Symbol) inSection(nsect int) bool {
+	return y.Type&nStab == 0 && y.Type&nType != 0 && y.Sect >= 1 && int(y.Sect) <= nsect
+}
+
+// sectionIndex returns the index of the section named segment,name.
+func (s *Slice) sectionIndex(segment, name string) (int, bool) {
 	for i := range s.Sections {
 		if s.Sections[i].Segment == segment && s.Sections[i].Name == name {
-			return &s.Sections[i], true
+			return i, true
 		}
 	}
-	return nil, false
+	return 0, false
+}
+
+// Section returns the section named segment,name.
+func (s *Slice) Section(segment, name string) (*Section, bool) {
+	i, ok := s.sectionIndex(segment, name)
+	if !ok {
+		return nil, false
+	}
+	return &s.Sections[i], true
 }
 
 // Functions splits section segment,name by its symbols, ordered by address
 // then symbol-table order: a function runs from its symbol to the next
 // greater symbol value, or to the end of the section, and trailing 08 00 trap
-// padding is trimmed. Debugger and undefined symbols are ignored. Symbols
-// sharing an address share the same Code.
+// padding is trimmed. Only symbols whose n_sect names this section count:
+// debugger and undefined symbols are ignored, and so is a symbol of another
+// section whose address happens to fall in this one's range. A symbol thus
+// belongs to at most one section, and listing every section's functions costs
+// O(symbols) in all. Symbols sharing an address share the same Code; each Code
+// has its capacity capped at its length, so appending to one cannot overwrite
+// the next function or the input.
 func (s *Slice) Functions(segment, name string) ([]Function, error) {
-	sec, ok := s.Section(segment, name)
+	si, ok := s.sectionIndex(segment, name)
 	if !ok {
 		return nil, fail(ErrNotFound, "section %s,%s", segment, name)
 	}
+	sec := &s.Sections[si]
 	if sec.Data == nil && sec.Size != 0 {
 		return nil, fail(ErrFormat, "section %s,%s has no file data", segment, name)
+	}
+	if uint64(len(sec.Data)) < sec.Size {
+		return nil, fail(ErrFormat, "section %s,%s has %d bytes of data for size %d", segment, name, len(sec.Data), sec.Size)
 	}
 	type cand struct {
 		idx int
 		off uint64
 	}
 	var c []cand
-	for i := range s.Symbols {
+	add := func(i int) {
 		y := &s.Symbols[i]
-		if y.Type&nStab != 0 || y.Type&nType == 0 {
-			continue
-		}
-		if y.Value >= sec.Addr && y.Value-sec.Addr < sec.Size {
+		if y.inSection(len(s.Sections)) && int(y.Sect) == si+1 &&
+			y.Value >= sec.Addr && y.Value-sec.Addr < sec.Size {
 			c = append(c, cand{i, y.Value - sec.Addr})
+		}
+	}
+	if s.bySect != nil {
+		for _, i := range s.bySect[si] {
+			add(int(i))
+		}
+	} else {
+		for i := range s.Symbols {
+			add(i)
 		}
 	}
 	sort.SliceStable(c, func(a, b int) bool { return c[a].off < c[b].off })
@@ -487,6 +539,7 @@ func (s *Slice) Functions(segment, name string) ([]Function, error) {
 		for len(code) >= 2 && len(code)%2 == 0 && code[len(code)-2] == 0x08 && code[len(code)-1] == 0x00 {
 			code = code[:len(code)-2]
 		}
+		code = code[:len(code):len(code)] // an append reallocates, never writes the input
 		y := &s.Symbols[c[i].idx]
 		out[i] = Function{Name: y.Name, Addr: y.Value, Offset: c[i].off, Code: code}
 	}

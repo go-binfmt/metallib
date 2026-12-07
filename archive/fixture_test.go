@@ -46,6 +46,7 @@ type fxMacho struct {
 	cpu, sub, ftype uint32
 	secs            []fxSection
 	syms            []fxSym
+	symSect         []uint8 // n_sect per symbol; missing or 0 means 1
 }
 
 // Offsets inside a built Mach-O, for patching.
@@ -97,10 +98,13 @@ func (m fxMacho) build() []byte {
 	symoff := len(hdr) + len(body)
 	strs := []byte{0}
 	var nl []byte
-	for _, y := range m.syms {
+	for i, y := range m.syms {
 		e := make([]byte, 16)
 		le.PutUint32(e[0:], uint32(len(strs)))
 		e[4], e[5] = 0x0f, 1 // N_SECT|N_EXT, section 1
+		if i < len(m.symSect) && m.symSect[i] != 0 {
+			e[5] = m.symSect[i]
+		}
 		le.PutUint64(e[8:], y.value)
 		nl = append(nl, e...)
 		strs = append(strs, y.name...)

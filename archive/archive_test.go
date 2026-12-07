@@ -119,7 +119,7 @@ func TestFunctionsAliasesAndIgnoredSymbols(t *testing.T) {
 func TestTrimOnlyAlignedPairs(t *testing.T) {
 	s := &Slice{
 		Sections: []Section{{Segment: "S", Name: "n", Size: 5, Data: []byte{1, 8, 0, 8, 0}}},
-		Symbols:  []Symbol{{Name: "x", Type: 0x0f}},
+		Symbols:  []Symbol{{Name: "x", Type: 0x0f, Sect: 1}},
 	}
 	fns, _ := s.Functions("S", "n")
 	if len(fns[0].Code) != 5 { // odd length: the pair is not aligned to the symbol
