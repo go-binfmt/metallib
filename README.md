@@ -27,10 +27,12 @@ others and "likely to have mistakes" in their own words.
 The instruction tables and golden test cases derive from:
 
 - Mesa `src/asahi/isa` (`AGX2.xml`, `isa.py`, `gen-disasm.py`, `test/cases.txt`),
-  MIT, Copyright 2025 Valve Corporation.
+  MIT, Copyright 2025 Valve Corporation (`gen-disasm.py` also Copyright 2016
+  Intel Corporation, 2016 Broadcom, 2020 Collabora, Ltd.).
 - dougallj/applegpu (G13 documentation, archive layout), BSD-3-Clause,
   Copyright (c) 2021 Dougall Johnson.
-- TellowKrinkle/applegpu, branch `M3` (G15 encodings), BSD-3-Clause, same notice.
+- TellowKrinkle/applegpu, branch `M3` (G15 encodings), BSD-3-Clause, carrying the same Dougall Johnson notice (its M3 commits are by
+TellowKrinkle and co-authors).
 
 The full licence texts are in [NOTICE](NOTICE). Apple's headers and
 documentation are not vendored: the container structures are re-declared in Go

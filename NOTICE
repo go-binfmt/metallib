@@ -1,4 +1,5 @@
-metallib incorporates or derives from the following third-party works.
+metallib incorporates or will incorporate (tables and test cases from PR 3
+on) or derives from the following third-party works.
 Their notices are reproduced as their licences require.
 
 ================================================================================
@@ -6,7 +7,10 @@ Their notices are reproduced as their licences require.
    MIT licence
 ================================================================================
 
-Copyright 2025 Valve Corporation
+Copyright 2016 Intel Corporation (gen-disasm.py)
+Copyright 2016 Broadcom (gen-disasm.py)
+Copyright 2020 Collabora, Ltd. (gen-disasm.py)
+Copyright 2025 Valve Corporation (all files listed above)
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
 of this software and associated documentation files (the "Software"), to deal

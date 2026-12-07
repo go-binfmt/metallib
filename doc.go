@@ -1,7 +1,7 @@
 // Package metallib is the root of a pure-Go (CGO=0) reader for Metal binary
 // archives and a disassembler for Apple GPU (AGX) machine code.
 //
-// The work lives in sub-packages: archive (the container), isa (the
+// The work will live in sub-packages (added by later pull requests): archive (the container), isa (the
 // generation-neutral instruction model and generated decode tables) and
 // cmd/agxdis (the command-line disassembler).
 package metallib
