@@ -26,6 +26,10 @@ func TestFunctionsOfSectionPast255(t *testing.T) {
 	if err != nil || f == nil || len(f) != 0 {
 		t.Fatalf("Functions = %v, %v; want empty non-nil, nil", f, err)
 	}
+	// The early return costs nothing: no candidate list, no sort.
+	if n := testing.AllocsPerRun(20, func() { _, _ = s.Functions("__TEXT", "last") }); n != 0 {
+		t.Errorf("Functions past 255 allocates %v times, want 0", n)
+	}
 	// Section 255 (index 254) still sees its symbol.
 	s.Sections[254].Name = "n254"
 	if f, err := s.Functions("__TEXT", "n254"); err != nil || len(f) != 1 {
