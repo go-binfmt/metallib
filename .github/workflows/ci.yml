@@ -48,7 +48,7 @@ jobs:
       # the failure can be reproduced and added to the committed corpus.
       - name: keep crash inputs
         if: failure()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: fuzz-crashers
           path: archive/testdata/fuzz
