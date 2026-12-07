@@ -1,2 +1,44 @@
 # metallib
-Pure-Go reader for Metal binary archives and disassembler for Apple GPU machine code (M1 to M4)
+
+Pure-Go (CGO=0) reader for Metal binary archives and disassembler for Apple
+GPU (AGX) machine code, aiming at every M-series generation.
+
+First consumer: [go-blas/ozakimetal#8](https://github.com/go-blas/ozakimetal/issues/8).
+
+## Status
+
+Early (milestone 1). Nothing is released yet.
+
+| Piece | State |
+|---|---|
+| `archive`: Metal binary-archive container (fat header, Mach-O GPU slices, sections, symbols) | planned, PR 2 |
+| `isa` + generator: G13 (M1) decode tables from Mesa's `AGX2.xml`, checked against its 555 golden cases | planned, PR 3 |
+| `cmd/agxdis`: command-line disassembler | planned, PR 3 |
+| G15 (M3) subset: length table, `imadd`, `iadd`, `ffma`, `fmadd` | planned, PR 4 |
+| G14 (M2), G16 (M4) | research: no public ISA description for G16 |
+
+G13 is covered by two independent public descriptions (Mesa and dougallj).
+G15 coverage is partial and comes from a single source. Apple does not
+document the AGX instruction set; every table here is reverse-engineered by
+others and "likely to have mistakes" in their own words.
+
+## Attribution
+
+The instruction tables and golden test cases derive from:
+
+- Mesa `src/asahi/isa` (`AGX2.xml`, `isa.py`, `gen-disasm.py`, `test/cases.txt`),
+  MIT, Copyright 2025 Valve Corporation.
+- dougallj/applegpu (G13 documentation, archive layout), BSD-3-Clause,
+  Copyright (c) 2021 Dougall Johnson.
+- TellowKrinkle/applegpu, branch `M3` (G15 encodings), BSD-3-Clause, same notice.
+
+The full licence texts are in [NOTICE](NOTICE). Apple's headers and
+documentation are not vendored: the container structures are re-declared in Go
+from the documented layout.
+
+This project is not affiliated with Apple, the Asahi Linux project or Mesa,
+and contributes nothing to them.
+
+## Licence
+
+BSD-3-Clause, see [LICENSE](LICENSE).
