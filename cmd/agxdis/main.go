@@ -123,14 +123,24 @@ func disassemble(out io.Writer, code []byte) (err error) {
 			break
 		}
 	}
-	var errs []error
+	if bad > 0 && leftover > 0 {
+		return errors.Join(badErr(bad), leftoverErr(leftover))
+	}
 	if bad > 0 {
-		errs = append(errs, fmt.Errorf("%d instruction(s) unknown, truncated or not fully understood", bad))
+		return badErr(bad)
 	}
 	if leftover > 0 {
-		errs = append(errs, fmt.Errorf("%d byte(s) after the trap were not disassembled", leftover))
+		return leftoverErr(leftover)
 	}
-	return errors.Join(errs...)
+	return nil
+}
+
+func badErr(n int) error {
+	return fmt.Errorf("%d instruction(s) unknown, truncated or not fully understood", n)
+}
+
+func leftoverErr(n int) error {
+	return fmt.Errorf("%d byte(s) after the trap were not disassembled", n)
 }
 
 func main() {
