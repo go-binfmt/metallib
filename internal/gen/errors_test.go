@@ -146,3 +146,19 @@ func TestCommandErrors(t *testing.T) {
 		t.Errorf("good input: %v", err)
 	}
 }
+
+// Validate repeats some of the parser's checks with another prefix; the parser's
+// own refusal must be the one that comes back.
+func TestParserRefusesBeforeValidate(t *testing.T) {
+	for name, c := range map[string]struct{ doc, prefix, want string }{
+		"known-mask":   {`<isa><ins name="a" length="2"><modifier name="m" bit="0:3 2"/></ins></isa>`, "a: ", "overlapping"},
+		"known-imm":    {`<isa><ins name="a" length="2"><immediate name="i" bit="0:3 2"/></ins></isa>`, "a: ", "overlapping"},
+		"dup":          {`<isa><ins name="a" length="2"/><ins name="a" length="2"/></isa>`, "gen: ", "multiple instructions named a"},
+		"empty-length": {`<isa><ins name="a" length="2"><modifier name="length" bit=""/></ins></isa>`, "a: ", "empty length modifier"},
+	} {
+		_, err := Parse(strings.NewReader(c.doc))
+		if err == nil || !strings.HasPrefix(err.Error(), c.prefix) || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("%s: %v, want prefix %q and %q", name, err, c.prefix, c.want)
+		}
+	}
+}
