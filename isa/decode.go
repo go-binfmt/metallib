@@ -9,7 +9,8 @@ import (
 // MaxInstrBytes is the largest instruction Decode will read.
 const MaxInstrBytes = 16
 
-// MaxTextBytes bounds the text Decode appends for one instruction.
+// MaxTextBytes bounds the text Decode appends for one instruction: longer
+// text is cut to this length and reported as ErrOperand.
 const MaxTextBytes = 1024
 
 // Decoder decodes machine code with one generation's description. It is
@@ -150,6 +151,9 @@ func (d *Decoder) AppendDecode(dst, code []byte) ([]byte, int, error) {
 		}
 	}
 
+	if len(dst)-start > MaxTextBytes {
+		dst, err = dst[:start+MaxTextBytes], ErrOperand // enforce the documented bound
+	}
 	if r.And(notWord(ins.Known)) != (Word{}) && err == nil {
 		err = ErrUnknownBits
 	}
@@ -211,16 +215,16 @@ func signExtend(v uint64, size int) int64 {
 
 // desc is the decoded meaning of an operand field.
 type desc struct {
-	kind                   string
-	base                   uint64
-	size16, size32, size64 bool
-	abs, neg, sx, cache    bool
-	hint                   uint64
-	hasHint                bool
-	count                  int
-	mask                   uint64
-	hasMask, hasZX, zx     bool
-	immSize                int
+	kind                    string
+	base                    uint64
+	size16, size32, size64  bool
+	abs, neg, sx, cache, lu bool
+	hint                    uint64
+	hasHint                 bool
+	count                   int
+	mask                    uint64
+	hasMask, hasZX, zx      bool
+	immSize                 int
 }
 
 // operand renders an operand field. present is false when the encoding says
@@ -282,6 +286,11 @@ func (d *Decoder) operand(dst []byte, op *Operand, r Word) (out []byte, present,
 			ds.mask, ds.hasMask = x, true
 		case "count":
 			ds.count = int(x)
+			if x == 0 {
+				ds.count = 4 // gen-disasm.py:105: (bits) ?: 4
+			}
+		case "lu":
+			ds.lu = x != 0
 		case "zx":
 			ds.hasZX, ds.zx = true, x != 0
 		}
@@ -295,7 +304,9 @@ func (d *Decoder) operand(dst []byte, op *Operand, r Word) (out []byte, present,
 		case "size64":
 			ds.size64 = p.Value != 0
 		case "count":
-			ds.count = p.Value
+			// Properties follow the modifiers in Mesa's designated
+			// initializer, so a property replaces a mask's count.
+			ds.count, ds.hasMask = p.Value, false
 		}
 	}
 	return d.appendDesc(dst, &ds)
@@ -309,13 +320,14 @@ func (d *Decoder) appendDesc(dst []byte, ds *desc) ([]byte, bool, bool) {
 	if ds.hasZX {
 		ds.sx = !ds.zx
 	}
+	// Mesa disasm-internal.h:85: count = MAX2(d.count, 1). The 0 -> 4 rule
+	// belongs to the "count" modifier alone (gen-disasm.py:105), applied in
+	// operand(); a mask of 0 therefore prints one register.
 	count := ds.count
-	if count == 0 {
-		count = 4
-	}
 	if ds.hasMask {
 		count = bits.OnesCount64(ds.mask)
 	}
+	count = max(count, 1)
 	size := 16
 	if ds.size64 {
 		size = 64
@@ -324,7 +336,9 @@ func (d *Decoder) appendDesc(dst []byte, ds *desc) ([]byte, bool, bool) {
 	}
 
 	// Mesa: hint 3 is "discard" (printed ^), 2 is "cache" ($), 1 is none.
-	cache, lu := ds.cache, false
+	// The lu modifier ORs with hint 3 (disasm-internal.h:84), and both
+	// print "^" (:94-95).
+	cache, lu := ds.cache, ds.lu
 	if ds.hasHint {
 		switch ds.hint {
 		case 3:
@@ -352,7 +366,8 @@ func (d *Decoder) appendDesc(dst []byte, ds *desc) ([]byte, bool, bool) {
 	default:
 		if lu {
 			dst = append(dst, '^')
-		} else if cache {
+		}
+		if cache {
 			dst = append(dst, '$')
 		}
 		prefix := ds.kind[:1]

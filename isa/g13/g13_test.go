@@ -6,6 +6,8 @@ import (
 	"os"
 	"strings"
 	"testing"
+
+	"github.com/go-binfmt/metallib/isa"
 )
 
 // cases are Mesa's golden disassembly cases (src/asahi/isa/test/cases.txt):
@@ -83,15 +85,22 @@ func FuzzDecode(f *testing.F) {
 		f.Add(c)
 	}
 	f.Fuzz(func(t *testing.T, code []byte) {
-		r, _ := Decode(code)
+		r, err := Decode(code)
 		if len(code) == 0 {
 			if r.Len != 0 {
 				t.Fatalf("empty input consumed %d", r.Len)
 			}
 			return
 		}
-		if r.Len < 1 || r.Len > len(code) {
-			t.Fatalf("Len %d outside [1,%d]", r.Len, len(code))
+		if r.Len < 1 || r.Len > len(code) || r.Len > isa.MaxInstrBytes {
+			t.Fatalf("Len %d outside [1,%d]", r.Len, min(len(code), isa.MaxInstrBytes))
+		}
+		if len(r.Text) > isa.MaxTextBytes {
+			t.Fatalf("text of %d bytes exceeds MaxTextBytes", len(r.Text))
+		}
+		out, n, aerr := Decoder().AppendDecode([]byte("x"), code)
+		if string(out) != "x"+r.Text || n != r.Len || (err == nil) != (aerr == nil) {
+			t.Fatalf("Decode and AppendDecode disagree: %q/%d/%v vs %q/%d/%v", r.Text, r.Len, err, out, n, aerr)
 		}
 	})
 }

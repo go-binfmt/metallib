@@ -20,16 +20,42 @@ func run(t *testing.T, stdin string, args ...string) (string, error) {
 	return out.String(), err
 }
 
-func TestHexStopsAtTrap(t *testing.T) {
-	out, err := run(t, "", "--hex", "0200400000421024 8800 0200400000421024")
-	if err != nil {
-		t.Fatal(err)
+// 0800 is trap (AGX2.xml:1105-1111); 8800 is stop.
+func TestTrapEndsTheListing(t *testing.T) {
+	const csel = "   0: 0200400000421024     csel     r0l, r0l, 0.0, r1l, r0h, flt\n"
+	out, err := run(t, "", "--hex", "0200400000421024 0800")
+	if err != nil || out != csel+"   8: 0800                 trap\n" {
+		t.Fatalf("%q %v", out, err)
 	}
-	if !strings.HasPrefix(out, "   0: 0200400000421024     csel     r0l, r0l, 0.0, r1l, r0h, flt\n") {
-		t.Fatalf("listing:\n%s", out)
+}
+
+func TestBytesAfterTrapAreReported(t *testing.T) {
+	out, err := run(t, "", "--hex", "0800 0200400000421024")
+	if out != "   0: 0800                 trap\n" {
+		t.Fatalf("listing %q", out)
 	}
-	if strings.Count(out, "\n") != 3 && strings.Count(out, "\n") != 2 {
-		t.Fatalf("listing:\n%s", out)
+	if err == nil || !strings.Contains(err.Error(), "8 byte(s) after the trap") {
+		t.Fatalf("err %v", err)
+	}
+}
+
+func TestStopDoesNotEndTheListing(t *testing.T) {
+	out, err := run(t, "", "--hex", "8800 0800")
+	if err != nil || strings.Count(out, "\n") != 2 {
+		t.Fatalf("%q %v", out, err)
+	}
+}
+
+func TestMainExitsNonZeroOnUnknownInstruction(t *testing.T) {
+	code := -1
+	osExit = func(c int) { code = c }
+	defer func() { osExit = os.Exit }()
+	old := os.Args
+	os.Args = []string{"agxdis", "--hex", "ffff"}
+	defer func() { os.Args = old }()
+	main()
+	if code != 1 {
+		t.Fatalf("exit %d", code)
 	}
 }
 

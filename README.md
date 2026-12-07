@@ -39,6 +39,11 @@ distributions of it must reproduce the BSD-3-Clause notice (clause 2), which is
 in [NOTICE](NOTICE): ship that file with any binary. `agxdis --help` names both
 copyright holders.
 
+`agxdis` stops after a `trap` instruction. Bytes that follow it are not
+disassembled: their count goes to standard error and the exit status is
+non-zero, as it is for any unknown, truncated or not fully understood
+instruction.
+
 The full licence texts are in [NOTICE](NOTICE). Apple's headers and
 documentation are not vendored: the container structures are re-declared in Go
 from the documented layout.

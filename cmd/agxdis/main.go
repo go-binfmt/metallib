@@ -7,6 +7,7 @@
 package main
 
 import (
+	"bufio"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -32,7 +33,10 @@ func RootCmd() *cobra.Command {
 		Use:   "agxdis [flags] [FILE|-]",
 		Short: "disassemble Apple G13 GPU machine code",
 		Long: `Disassemble raw G13 machine code from FILE (or - for standard input), or
-hexadecimal text given with --hex. Decoding stops after a trap instruction.
+hexadecimal text given with --hex. Decoding stops after a trap instruction;
+bytes that follow it are not disassembled and make the exit status non-zero
+(the count goes to standard error). An unknown, truncated or not fully
+understood instruction also makes the exit status non-zero.
 
 The listing layout follows dougallj/applegpu (BSD-3-Clause, Copyright (c) 2021
 Dougall Johnson); the instruction tables come from Mesa (MIT, Copyright 2025
@@ -88,29 +92,42 @@ func readAll(r io.Reader) ([]byte, error) {
 
 // disassemble prints one line per instruction, "offset: bytes  text", and
 // reports whether anything could not be decoded.
-func disassemble(w io.Writer, code []byte) error {
+func disassemble(out io.Writer, code []byte) (err error) {
+	w := bufio.NewWriter(out)
+	defer func() { // every exit path flushes; a flush failure is not lost
+		if ferr := w.Flush(); err == nil {
+			err = ferr
+		}
+	}()
 	dec := g13.Decoder()
-	var bad int
+	var bad, leftover int
 	var line []byte
 	text := make([]byte, 0, isa.MaxTextBytes)
 	for i := 0; i < len(code); {
 		var n int
-		var err error
-		text, n, err = dec.AppendDecode(text[:0], code[i:])
-		if err != nil {
+		var derr error
+		text, n, derr = dec.AppendDecode(text[:0], code[i:])
+		if derr != nil {
 			bad++
 		}
 		line = fmt.Appendf(line[:0], "%4x: %-20x %s\n", i, code[i:i+n], text)
 		if _, werr := w.Write(line); werr != nil {
 			return werr
 		}
-		if string(text) == "trap" || n == 0 {
+		i += n
+		if string(text) == "trap" {
+			leftover = len(code) - i
 			break
 		}
-		i += n
+		if n == 0 {
+			break
+		}
 	}
 	if bad > 0 {
 		return fmt.Errorf("%d instruction(s) unknown, truncated or not fully understood", bad)
+	}
+	if leftover > 0 {
+		return fmt.Errorf("%d byte(s) after the trap were not disassembled", leftover)
 	}
 	return nil
 }
