@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/go-binfmt/metallib/isa"
+	"github.com/go-macos/metallib/isa"
 )
 
 // cases are Mesa's golden disassembly cases (src/asahi/isa/test/cases.txt):

@@ -7,4 +7,4 @@
 package metallib
 
 // Module is the Go module path, exposed so that tools can name the project.
-const Module = "github.com/go-binfmt/metallib"
+const Module = "github.com/go-macos/metallib"

@@ -39,6 +39,15 @@ func TestBytesAfterTrapAreReported(t *testing.T) {
 	}
 }
 
+// A bad instruction before the trap and bytes after it are both reported.
+func TestUnknownAndLeftoverAreBothReported(t *testing.T) {
+	_, err := run(t, "", "--hex", "ffff 0800 0200400000421024")
+	if err == nil || !strings.Contains(err.Error(), "1 instruction(s) unknown") ||
+		!strings.Contains(err.Error(), "8 byte(s) after the trap") {
+		t.Fatalf("err %v", err)
+	}
+}
+
 func TestStopDoesNotEndTheListing(t *testing.T) {
 	out, err := run(t, "", "--hex", "8800 0800")
 	if err != nil || strings.Count(out, "\n") != 2 {

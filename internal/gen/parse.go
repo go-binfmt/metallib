@@ -7,7 +7,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/go-binfmt/metallib/isa"
+	"github.com/go-macos/metallib/isa"
 )
 
 // node is a generic XML element: the description's grammar is tiny and

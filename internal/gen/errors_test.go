@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/go-binfmt/metallib/isa"
+	"github.com/go-macos/metallib/isa"
 )
 
 // Every refusal in the parser must name its own cause: asserting only that

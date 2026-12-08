@@ -5,7 +5,7 @@
 
 package g13
 
-import "github.com/go-binfmt/metallib/isa"
+import "github.com/go-macos/metallib/isa"
 
 // rng builds a bit list from (start, end) pairs.
 func rng(p ...int) isa.Bits {
