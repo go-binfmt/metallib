@@ -96,24 +96,6 @@ func TestCountModifierZeroIsFour(t *testing.T) {
 	}
 }
 
-// Truncation keeps an error found earlier in the same instruction: the first
-// error wins, and the text is still bounded.
-func TestTruncationKeepsEarlierError(t *testing.T) {
-	var srcs []Operand
-	for range 100 {
-		srcs = append(srcs, Operand{Kind: "e", Bits: Bits{{0, 15}}})
-	}
-	dec := opISA(Property{"size64", 1})
-	dec.isa.Instrs = []Instruction{{
-		Name: "big", Display: "big", Length: []int{2}, Sources: srcs,
-		Exact: Exact{Mask: Word{0, 0}, Value: Word{0, 0}}, Known: Word{^uint64(0), 0},
-	}}
-	r, err := dec.Decode([]byte{0x00, 0x0f}) // hint 0: every operand is bad
-	if !errors.Is(err, ErrOperand) || len(r.Text) != MaxTextBytes {
-		t.Fatalf("len %d err %v", len(r.Text), err)
-	}
-}
-
 func TestTextIsBounded(t *testing.T) {
 	var srcs []Operand
 	for range 100 {

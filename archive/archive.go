@@ -488,9 +488,9 @@ func (s *Slice) Section(segment, name string) (*Section, bool) {
 // section whose address happens to fall in this one's range. A symbol thus
 // belongs to at most one section. Functions reads the current Sections and
 // Symbols, so a caller may filter or reorder them; each call costs O(symbols)
-// and no hidden index is kept. Symbols sharing an address share the same Code; each Code
-// has its capacity capped at its length, so appending to one cannot overwrite
-// the next function or the input.
+// and no hidden index is kept. Symbols sharing an address share the same Code;
+// each Code has its capacity capped at its length, so appending to one cannot
+// overwrite the next function or the input.
 func (s *Slice) Functions(segment, name string) ([]Function, error) {
 	si, ok := s.sectionIndex(segment, name)
 	if !ok {

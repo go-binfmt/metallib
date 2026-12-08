@@ -14,8 +14,8 @@ func TestSymbolRecordChargeIsTheRecordSize(t *testing.T) {
 }
 
 // n_sect is one byte, so the 256th section and beyond own no symbol: Functions
-// answers an empty list without error (pins the behaviour; no early return,
-// see the PR: it was not observable by any test, so mutsweep refuses it).
+// answers an empty list without error. The scan already finds nothing, so no
+// early return is needed.
 func TestFunctionsOfSectionPast255(t *testing.T) {
 	s := &Slice{Sections: make([]Section, 256)}
 	for i := range s.Sections {
