@@ -4,11 +4,14 @@ import (
 	"bufio"
 	"bytes"
 	"encoding/hex"
+	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"testing/iotest"
 
 	"github.com/go-macos/metallib/isa/g13"
 )
@@ -185,6 +188,50 @@ func TestErrors(t *testing.T) {
 		if out != "" {
 			t.Errorf("%s: wrote %q before refusing", name, out)
 		}
+	}
+}
+
+// runReader is run with a reader on standard input.
+func runReader(t *testing.T, in io.Reader, args ...string) (string, error) {
+	t.Helper()
+	cmd := RootCmd()
+	var out bytes.Buffer
+	cmd.SetOut(&out)
+	cmd.SetErr(&bytes.Buffer{})
+	cmd.SetIn(in)
+	cmd.SetArgs(args)
+	err := cmd.Execute()
+	return out.String(), err
+}
+
+func TestInputBounds(t *testing.T) {
+	// Exactly maxInput bytes of comment is accepted; one more is refused.
+	atBound := strings.Repeat("#\n", maxInput/2)
+	if len(atBound) != maxInput {
+		t.Fatal("maxInput must be even for this test")
+	}
+	if _, err := run(t, atBound, "-"); err != nil {
+		t.Fatalf("stdin of exactly maxInput bytes: %v", err)
+	}
+	if _, err := run(t, "", "--text", atBound); err != nil {
+		t.Fatalf("--text of exactly maxInput bytes: %v", err)
+	}
+	if _, err := run(t, atBound+"#", "-"); err == nil || !strings.Contains(err.Error(), "larger than") {
+		t.Fatalf("oversized stdin: %v", err)
+	}
+	if _, err := run(t, "", "--text", atBound+"#"); err == nil || !strings.Contains(err.Error(), "larger than") {
+		t.Fatalf("oversized --text: %v", err)
+	}
+}
+
+func TestReadErrors(t *testing.T) {
+	boom := errors.New("boom")
+	if _, err := runReader(t, iotest.ErrReader(boom), "-"); !errors.Is(err, boom) {
+		t.Fatalf("stdin read error: %v", err)
+	}
+	// A directory opens but cannot be read.
+	if _, err := run(t, "", t.TempDir()); err == nil {
+		t.Fatal("reading a directory succeeded")
 	}
 }
 
