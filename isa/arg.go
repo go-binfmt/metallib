@@ -264,6 +264,9 @@ func ParseArg(tok string) (Arg, error) {
 func isName(s string) bool {
 	for i := 0; i < len(s); i++ {
 		c := s[i]
+		if c == ' ' && i > 0 && i < len(s)-1 && allDigits(s[i+1:]) {
+			continue // "lsl 2": a modifier name may end in " <digits>"
+		}
 		if c != '_' && (c < '0' || c > '9') && (c < 'a' || c > 'z') && (c < 'A' || c > 'Z') {
 			return false
 		}
@@ -398,4 +401,17 @@ func ParseLine(line string, buf []Arg) (mnemonic string, args []Arg, err error) 
 		args = append(args, a)
 	}
 	return mnemonic, args, nil
+}
+
+// allDigits reports whether s is a non-empty run of decimal digits.
+func allDigits(s string) bool {
+	if s == "" {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		if s[i] < '0' || s[i] > '9' {
+			return false
+		}
+	}
+	return true
 }
