@@ -385,8 +385,11 @@ var maxTextInUse atomic.Bool
 
 // setMaxText lowers the package variable maxText for the calling test and
 // restores it when the test ends. maxText is process-wide, so callers must
-// not run in parallel: a second override while one is held panics, so a
-// future t.Parallel() fails loudly instead of racing.
+// not run in parallel. Two overlapping overrides panic, so two parallel
+// tests that both call setMaxText fail loudly. The guard does NOT cover a
+// parallel test that only decodes: it reads maxText unguarded and races
+// with an override, which only `go test -race` reports. Keep every test of
+// this package sequential.
 func setMaxText(t *testing.T, n int) {
 	t.Helper()
 	if !maxTextInUse.CompareAndSwap(false, true) {
