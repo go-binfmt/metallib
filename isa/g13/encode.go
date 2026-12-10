@@ -20,10 +20,15 @@ func Encoder() *isa.Encoder {
 // Assemble encodes one line in the listing syntax ("imadd r0, r1, r2, r3"),
 // appending the bytes to dst.
 func Assemble(dst []byte, line string) ([]byte, error) {
-	var buf [isa.MaxArgs]isa.Arg
+	// The operand slice escapes into the encoder (escape analysis cannot
+	// tell its tables from the operands), so it is pooled, not allocated.
+	buf := argPool.Get().(*[isa.MaxArgs]isa.Arg)
+	defer argPool.Put(buf)
 	m, args, err := isa.ParseLine(line, buf[:0])
 	if err != nil {
 		return dst, err
 	}
 	return Encoder().Encode(dst, m, args...)
 }
+
+var argPool = sync.Pool{New: func() any { return new([isa.MaxArgs]isa.Arg) }}

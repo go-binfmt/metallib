@@ -1,0 +1,2 @@
+go test fuzz v1
+string("imadd r0, r1.abs.neg.sx, r2, , r3")
