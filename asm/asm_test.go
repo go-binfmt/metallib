@@ -120,3 +120,13 @@ func TestRefusalLeavesBuffer(t *testing.T) {
 		t.Errorf("err = %v, want ErrOperandRange", err)
 	}
 }
+
+func TestAsmReportsSyntaxErrors(t *testing.T) {
+	a, _ := NewAssembler(G13)
+	if err := a.Asm("ldimm r0l, %%%"); !errors.Is(err, isa.ErrSyntax) {
+		t.Fatalf("got %v, want ErrSyntax", err)
+	}
+	if a.Len() != 0 {
+		t.Fatalf("a refused line wrote %d bytes", a.Len())
+	}
+}
