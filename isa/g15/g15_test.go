@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/go-macos/metallib/isa"
@@ -379,15 +380,37 @@ func TestAllocsPerDecode(t *testing.T) {
 	}
 }
 
+// maxTextInUse is set while a test holds the maxText override.
+var maxTextInUse atomic.Bool
+
+// setMaxText lowers the package variable maxText for the calling test and
+// restores it when the test ends. maxText is process-wide, so callers must
+// not run in parallel: a second override while one is held panics, so a
+// future t.Parallel() fails loudly instead of racing.
+func setMaxText(t *testing.T, n int) {
+	t.Helper()
+	if !maxTextInUse.CompareAndSwap(false, true) {
+		panic("g15: overlapping setMaxText; tests that override maxText must not be parallel")
+	}
+	old := maxText
+	maxText = n
+	t.Cleanup(func() {
+		maxText = old
+		maxTextInUse.Store(false)
+	})
+}
+
 // The text bound is enforced at run time, as in package g13.
 func TestTextBoundIsEnforced(t *testing.T) {
-	defer func(old int) { maxText = old }(maxText)
-	maxText = 8
+	setMaxText(t, 8)
 	out, n, err := Decoder().AppendDecode([]byte("x"), mustHex(t, "49050207"))
 	if !errors.Is(err, ErrOperand) || n != 4 || string(out) != "xffma    " {
 		t.Errorf("got %q %d %v", out, n, err)
 	}
-	maxText = 17 + len("r4, r2, r3, r4") // exactly the text: not truncated
+}
+
+func TestTextBoundExactlyFits(t *testing.T) {
+	setMaxText(t, 17+len("r4, r2, r3, r4")) // exactly the text: not truncated
 	if _, _, err := Decoder().AppendDecode(nil, mustHex(t, "49050207")); err != nil {
 		t.Errorf("text of exactly the bound: %v", err)
 	}
@@ -412,6 +435,10 @@ func TestOperandForms(t *testing.T) {
 		{"ffma src uniform", ffma8(field{55, 1, 1}, field{9, 6, 8}), "ffma             r0l, u8l, r0l, r0l"},
 		{"imadd immediate sources", enc(12, field{0, 7, 0x1f}, field{7, 1, 1}, field{18, 1, 1}, field{41, 8, 5}), "imadd.first      st0l, 5, 0, 0, group 0"},
 		{"imadd dst 64-bit stack", enc(12, field{0, 7, 0x1f}, field{7, 1, 1}, field{18, 1, 1}, field{68, 2, 3}), "imadd.first      st0_st1, 0, 0, 0, group 0"},
+		// The trailing space of the bare "wait " is deliberate: upstream
+		// applegpu.py:1012-1018 prefixes 'wait ' before it appends any
+		// digit, so the form with no digit keeps the space, and the
+		// comparison with the oracle stays exact.
 		{"ffma negative zero immediate", mustHex(t, "31921681B5718EEA"), "ffma             r3h, 0.296875, -0.0, u120.neg, wait "},
 		{"iadd dst stack", iadd(), "iadd.first       st0l, 0, 0, group 0"},
 		{"iadd dst cached register", iadd(field{32, 1, 1}, field{33, 1, 1}, field{68, 1, 1}), "iadd.first       r0l.cache, 0, 0"},
