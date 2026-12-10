@@ -2,6 +2,7 @@ package g13
 
 import (
 	"encoding/hex"
+	"errors"
 	"testing"
 
 	"github.com/go-macos/metallib/isa"
@@ -64,6 +65,19 @@ func FuzzReassemble(f *testing.F) {
 			t.Fatalf("%x -> %q -> %x -> %q/%v", code[:r.Len], r.Text, b, r2.Text, derr)
 		}
 	})
+}
+
+func TestAssembleReportsSyntaxErrors(t *testing.T) {
+	for _, line := range []string{"", "imadd r0,, r1"} {
+		dst := []byte{1, 2}
+		got, err := Assemble(dst, line)
+		if !errors.Is(err, isa.ErrSyntax) {
+			t.Errorf("Assemble(%q) error %v, want ErrSyntax", line, err)
+		}
+		if len(got) != 2 {
+			t.Errorf("Assemble(%q) wrote %d bytes on a syntax error", line, len(got)-2)
+		}
+	}
 }
 
 func TestAssembleDoesNotAllocate(t *testing.T) {
