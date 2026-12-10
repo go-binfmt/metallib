@@ -321,11 +321,11 @@ func parseUint(s string) (uint64, bool) {
 func parseRegs(s string) (Arg, bool) {
 	var a Arg
 	for i := 0; s != ""; i++ {
-		item, rest, _ := strings.Cut(s, "_")
-		s = rest
-		if i > 0 && item == "" {
-			return Arg{}, false
+		item, rest, sep := strings.Cut(s, "_")
+		if sep && rest == "" {
+			return Arg{}, false // "r0_": a trailing separator names no register
 		}
+		s = rest
 		size := uint8(32)
 		if strings.HasPrefix(item, "d") {
 			size, item = 64, item[1:]
