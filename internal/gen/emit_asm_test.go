@@ -72,6 +72,45 @@ func TestEmitAsmRefusals(t *testing.T) {
 	}
 }
 
+// Each refusal must be reported as itself, not as a later failure it causes.
+func TestEmitAsmRefusalMessages(t *testing.T) {
+	bad := &isa.ISA{Instrs: []isa.Instruction{{Name: "a", Display: "no way"}}}
+	if _, err := EmitAsm(bad, "x"); err == nil || !strings.Contains(err.Error(), "not an identifier") {
+		t.Errorf("bad mnemonic: %v", err)
+	}
+	// A newline in a name breaks the comment out of its line: the source no
+	// longer formats, and that must be reported.
+	nl := &isa.ISA{Instrs: []isa.Instruction{{Name: "a\nb", Display: "load"}}}
+	if _, err := EmitAsm(nl, "x"); err == nil || !strings.Contains(err.Error(), "formatting output") {
+		t.Errorf("unformattable source: %v", err)
+	}
+}
+
+func TestCommandWriteAndEmitErrors(t *testing.T) {
+	dir := t.TempDir()
+	run := func(args ...string) error {
+		c := RootCmd()
+		c.SetArgs(args)
+		c.SetOut(&bytes.Buffer{})
+		c.SetErr(&bytes.Buffer{})
+		return c.Execute()
+	}
+	missing := filepath.Join(dir, "none", "o.go")
+	if err := run("--xml", xmlPath, "--pkg", "p", "-o", missing); err == nil {
+		t.Error("an unwritable -o accepted")
+	}
+	if err := run("--xml", xmlPath, "-o", filepath.Join(dir, "o.go")); err == nil || !strings.Contains(err.Error(), "--pkg") {
+		t.Errorf("-o without --pkg: %v", err)
+	}
+	badXML := filepath.Join(dir, "bad.xml")
+	if err := os.WriteFile(badXML, []byte(`<isa><ins name="a" display="no way" length="2"/></isa>`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := run("--xml", badXML, "--asm-out", filepath.Join(dir, "a.go")); err == nil || !strings.Contains(err.Error(), "not an identifier") {
+		t.Errorf("unusable mnemonic: %v", err)
+	}
+}
+
 func TestCommandFlags(t *testing.T) {
 	dir := t.TempDir()
 	for name, args := range map[string][]string{
