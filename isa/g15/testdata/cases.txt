@@ -1,0 +1,33 @@
+# Cases for the G15 decoder: "<hex> <expected text>" (text after the first space, exact).
+#
+# HARDWARE: the three iadd lines are hex strings copied from the comments of
+# TellowKrinkle/applegpu (branch M3, dc396ba) hwtest.py and hwtestbed.py, where
+# they were disassembled from code run on M3 hardware.
+#
+# DESCRIPTOR-DERIVED, NOT HARDWARE: every other line was encoded by hand from
+# the upstream field descriptors (bit offsets read from disassemble.py and
+# agx_instr.py) and its text is what this decoder prints. They check that the
+# descriptors were ported consistently; they are not evidence about silicon.
+
+# hardware
+9f11543e0200f8c81014 iadd             r31, 0, r31, lsl 3, wait 0
+9ff1573e0200f8c81014 iadd             r31, 0, r31, lsl 3, wait 012345
+9f11543e0200f8c81004 iadd             r31, 0, r31, lsl 1, wait 0
+
+# descriptor-derived: iadd / isub, 32-bit, shifted, 64-bit
+9f010408020828a81105 iadd.first       r4, r2, r5
+1f010408020828a81105 isub.first       r4, r2, r5
+9f010408020828e81005 iadd.first       r4, r2, r5, lsl 1
+9f010408020828501105 iadd.first       r4_r5, r2_r3, r5_r6
+
+# descriptor-derived: imadd / imsub
+9f00040802081840d0212a00 imadd.first      r4, r2, r3, r4
+1f00040802081840d021aa00 imsub.sat.first  r4, r2, r3, r4
+
+# descriptor-derived: ffma, sizes 4 (plain and Z), 6, 8, 10, 12
+49050207 ffma             r4, r2, r3, r4
+49050307 ffma             r4, r2, r4, r3
+49050607000a ffma             r4, r2, r3, r5
+49040606010a0220 ffma             r4, r2l, r3l, r5, wait 0
+49040606020a02600002 ffma.sat         r4, r2l, r3l, r5, wait 01
+49040606030a020000000001 ffma.first       r4, r2l, r3l, r5

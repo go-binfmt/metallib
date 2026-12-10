@@ -358,7 +358,7 @@ func (d *Decoder) appendDesc(dst []byte, ds *desc) ([]byte, bool, bool) {
 		dst = append(dst, ds.kind...)
 		dst = strconv.AppendUint(dst, ds.base, 10)
 	case "fimm":
-		dst = appendMinifloat(dst, uint8(ds.base))
+		dst = AppendMinifloat(dst, uint8(ds.base))
 	case "imm":
 		dst = strconv.AppendUint(dst, ds.base, 10)
 	case "signed":
@@ -404,9 +404,10 @@ func (d *Decoder) appendDesc(dst []byte, ds *desc) ([]byte, bool, bool) {
 	return dst, true, ok
 }
 
-// appendMinifloat renders AGX's 8-bit float immediate (1 sign, 3 exponent,
-// 4 mantissa bits; exponent 0 is denormal) the way Python prints a float.
-func appendMinifloat(dst []byte, n uint8) []byte {
+// AppendMinifloat renders AGX's 8-bit float immediate (1 sign, 3 exponent,
+// 4 mantissa bits; exponent 0 is denormal) the way Python prints a float,
+// so 0x80 is -0.0. The G15 decoder shares it.
+func AppendMinifloat(dst []byte, n uint8) []byte {
 	sign := 1.0
 	if n&0x80 != 0 {
 		sign = -1.0
