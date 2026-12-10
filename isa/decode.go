@@ -240,7 +240,16 @@ func (d *Decoder) operand(dst []byte, op *Operand, r Word) (out []byte, present,
 	if enc == nil {
 		return dst, false, false
 	}
-	v := Word{op.Bits.Extract(r), 0}
+	ds, found := fieldDesc(enc, Word{op.Bits.Extract(r), 0})
+	if !found {
+		return dst, false, false // Mesa's map_op falls through to None
+	}
+	return d.appendDesc(dst, &ds)
+}
+
+// fieldDesc interprets the value v of an operand field with enc: the first
+// matching case wins; found is false when none does.
+func fieldDesc(enc *Encoding, v Word) (ds desc, found bool) {
 	var c *EncodingCase
 	for i := range enc.Cases {
 		if enc.Cases[i].Exact.Match(v) {
@@ -249,10 +258,9 @@ func (d *Decoder) operand(dst []byte, op *Operand, r Word) (out []byte, present,
 		}
 	}
 	if c == nil {
-		return dst, false, false // Mesa's map_op falls through to None
+		return desc{}, false
 	}
 
-	var ds desc
 	ds.count = 1
 	if c.Kind != nil {
 		ds.kind = c.Kind.Name
@@ -309,26 +317,26 @@ func (d *Decoder) operand(dst []byte, op *Operand, r Word) (out []byte, present,
 			ds.count, ds.hasMask = p.Value, false
 		}
 	}
-	return d.appendDesc(dst, &ds)
+	return ds, true
 }
 
-func (d *Decoder) appendDesc(dst []byte, ds *desc) ([]byte, bool, bool) {
-	ok := true
-	if ds.kind == "" {
-		return dst, false, true
-	}
+// resolve derives what the printer shows from the raw modifiers: the number of
+// registers, the width in bits, the hint flags, and whether the combination is
+// valid.
+func (ds *desc) resolve() (count, size int, cache, lu, ok bool) {
+	ok = true
 	if ds.hasZX {
 		ds.sx = !ds.zx
 	}
 	// Mesa disasm-internal.h:85: count = MAX2(d.count, 1). The 0 -> 4 rule
 	// belongs to the "count" modifier alone (gen-disasm.py:105), applied in
 	// operand(); a mask of 0 therefore prints one register.
-	count := ds.count
+	count = ds.count
 	if ds.hasMask {
 		count = bits.OnesCount64(ds.mask)
 	}
 	count = max(count, 1)
-	size := 16
+	size = 16
 	if ds.size64 {
 		size = 64
 	} else if ds.size32 {
@@ -338,7 +346,7 @@ func (d *Decoder) appendDesc(dst []byte, ds *desc) ([]byte, bool, bool) {
 	// Mesa: hint 3 is "discard" (printed ^), 2 is "cache" ($), 1 is none.
 	// The lu modifier ORs with hint 3 (disasm-internal.h:84), and both
 	// print "^" (:94-95).
-	cache, lu := ds.cache, ds.lu
+	cache, lu = ds.cache, ds.lu
 	if ds.hasHint {
 		switch ds.hint {
 		case 3:
@@ -353,6 +361,14 @@ func (d *Decoder) appendDesc(dst []byte, ds *desc) ([]byte, bool, bool) {
 	if lu && cache {
 		ok = false
 	}
+	return count, size, cache, lu, ok
+}
+
+func (d *Decoder) appendDesc(dst []byte, ds *desc) ([]byte, bool, bool) {
+	if ds.kind == "" {
+		return dst, false, true
+	}
+	count, size, cache, lu, ok := ds.resolve()
 	switch ds.kind {
 	case "cf", "ts", "ss":
 		dst = append(dst, ds.kind...)
