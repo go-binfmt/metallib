@@ -34,7 +34,7 @@ func RootCmd() *cobra.Command {
 	var hexText, gen string
 	cmd := &cobra.Command{
 		Use:   "agxdis [flags] [FILE|-]",
-		Short: "disassemble Apple G13 GPU machine code",
+		Short: "disassemble Apple G13 (M1) or G15 (M3, a subset) GPU machine code",
 		Long: `Disassemble raw G13 machine code from FILE (or - for standard input), or
 hexadecimal text given with --hex. --gen g15 selects the M3 decoder, which
 knows only imadd, imsub, iadd, isub and ffma (every other instruction is
@@ -49,6 +49,8 @@ Dougall Johnson); the instruction tables come from Mesa (MIT, Copyright 2025
 Valve Corporation). See NOTICE in the source repository.`,
 		Args:         cobra.MaximumNArgs(1),
 		SilenceUsage: true,
+		// main prints the error once; cobra would print it a second time.
+		SilenceErrors: true,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			dec, stopAtTrap, err := newDecoder(gen)
 			if err != nil {

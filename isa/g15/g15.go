@@ -55,7 +55,21 @@ const (
 // dst and returns it with the number of bytes consumed. The count is in
 // [1, len(code)] whenever code is not empty, whatever the error, so a
 // caller always makes progress. The text is at most isa.MaxTextBytes.
-func (Dec) AppendDecode(dst, code []byte) ([]byte, int, error) {
+func (d Dec) AppendDecode(dst, code []byte) ([]byte, int, error) {
+	start := len(dst)
+	dst, n, err := d.appendDecode(dst, code)
+	if len(dst)-start > maxText {
+		dst, err = dst[:start+maxText], ErrOperand // enforce the documented bound, as g13 does
+	}
+	return dst, n, err
+}
+
+// maxText is the bound on the text of one instruction. It is a variable only
+// so that a test can lower it to force the path; nothing decoded today comes
+// near isa.MaxTextBytes.
+var maxText = isa.MaxTextBytes
+
+func (Dec) appendDecode(dst, code []byte) ([]byte, int, error) {
 	if len(code) == 0 {
 		return dst, 0, ErrTruncated
 	}
@@ -129,6 +143,7 @@ func decodeSized(code []byte, size int) (string, error) {
 		err = ErrUnknownBits
 	}
 	var sb strings.Builder
+	sb.Grow(96) // one allocation instead of a doubling series
 	sb.WriteString(mnem)
 	for sb.Len() < 16 {
 		sb.WriteByte(' ')
@@ -159,7 +174,7 @@ var errNoForm = errors.New("g15: no decoded form")
 // be reported (upstream appends ".todo" to the mnemonic then).
 type reader struct {
 	b    []byte
-	used [2]uint64
+	used [(MaxInstrBytes*8 + 63) / 64]uint64
 }
 
 // peek reads n bits at off without marking them used.
@@ -210,56 +225,62 @@ func (r *reader) leftover() bool {
 
 // regName renders a register. kind is "r", "u" or "st"; size is 0 (16 bit),
 // 1 (32 bit) or 2 (64 bit) and selects how value is split.
-func regName(kind string, size int, value uint64, flags ...string) (string, error) {
-	var s string
+func regName(kind string, size int, value uint64, f flagSet) (string, error) {
+	if kind == "st" && size == 3 {
+		size = 2 // upstream decodes every stack size past 32 bits as StackReg64
+	}
 	switch size {
 	case 0, 1:
-		return reg(kind, size == 1, value, flags...), nil
+		return reg(kind, size == 1, value, f), nil
 	case 2:
+		var buf [48]byte
 		n := value >> 1
-		s = kind + strconv.FormatUint(n, 10) + "_" + kind + strconv.FormatUint(n+1, 10)
-	default:
-		return "", ErrOperand
+		b := strconv.AppendUint(append(buf[:0], kind...), n, 10)
+		b = strconv.AppendUint(append(append(b, '_'), kind...), n+1, 10)
+		return string(appendFlags(b, f)), nil
 	}
-	return addFlags(s, flags), nil
+	return "", ErrOperand
 }
 
-// reg renders a 16 bit (lh suffix) or 32 bit register; it cannot fail.
-func reg(kind string, wide bool, value uint64, flags ...string) string {
-	s := kind + strconv.FormatUint(value>>1, 10)
+// reg renders a 16 bit (lh suffix) or 32 bit register; it cannot fail. It
+// builds the text in a stack buffer, so it allocates once, for the string.
+func reg(kind string, wide bool, value uint64, f flagSet) string {
+	var buf [32]byte
+	b := strconv.AppendUint(append(buf[:0], kind...), value>>1, 10)
 	if !wide {
-		s += string("lh"[value&1])
+		b = append(b, "lh"[value&1])
 	}
-	return addFlags(s, flags)
+	return string(appendFlags(b, f))
 }
 
-func addFlags(s string, flags []string) string {
-	for _, f := range flags {
-		s += "." + f
+// flagSet is the set of suffixes a register operand carries. They print in
+// bit order, which is the order the upstream operands print them in.
+type flagSet uint8
+
+const (
+	fCache flagSet = 1 << iota
+	fDiscard
+	fSX
+	fBFloat
+	fAbs
+	fNeg
+)
+
+var flagNames = [...]string{"cache", "discard", "sx", "bfloat", "abs", "neg"}
+
+func appendFlags(b []byte, f flagSet) []byte {
+	for i, name := range flagNames {
+		if f&(1<<i) != 0 {
+			b = append(append(b, '.'), name...)
+		}
 	}
-	return s
+	return b
 }
 
 // floatImmediate renders decode_float_immediate of the upstream sources:
 // an 8-bit minifloat, printed the way Python prints a float.
 func floatImmediate(n uint64) string {
-	sign := 1
-	if n&0x80 != 0 {
-		sign = -1
-	}
-	e := (n & 0x70) >> 4
-	f := int(n & 0xf)
-	var v float64
-	if e == 0 {
-		v = float64(sign*f) / 64
-	} else {
-		v = float64(sign*(0x10|f)) * float64(uint64(1)<<e) / 128 // 2**(e-7)
-	}
-	s := strconv.FormatFloat(v, 'f', -1, 64)
-	if !strings.Contains(s, ".") {
-		s += ".0"
-	}
-	return s
+	return string(isa.AppendMinifloat(nil, uint8(n)))
 }
 
 func waitText(value uint64) string {
@@ -342,7 +363,7 @@ func (d fixedDst) decode(r *reader) (string, error) {
 			value |= 1 << 9
 		}
 		if dk == 0 {
-			return regName("st", ds, value)
+			return regName("st", ds, value, 0)
 		}
 		if d.crSetsX3 {
 			if value&(1<<13) == 0 {
@@ -353,12 +374,12 @@ func (d fixedDst) decode(r *reader) (string, error) {
 		return "cr" + strconv.FormatUint(value>>1, 10), nil
 	case uniform:
 		value |= dc << 8
-		return regName("u", ds, value)
+		return regName("u", ds, value, 0)
 	}
 	if dc != 0 {
-		return regName("r", ds, value, "cache")
+		return regName("r", ds, value, fCache)
 	}
-	return regName("r", ds, value)
+	return regName("r", ds, value, 0)
 }
 
 // fixedSrc is FixedSrcDesc (NewALUSrcDesc: the sign-extend bit follows r).
@@ -373,7 +394,7 @@ func (a fixedSrc) decode(r *reader) (string, error) {
 	if imm != "" {
 		return imm, nil
 	}
-	return regName(kind, xs, value, flags...)
+	return regName(kind, xs, value, flags)
 }
 
 // decode32 renders a source whose size field is one bit wide: it has no
@@ -383,12 +404,12 @@ func (a fixedSrc) decode32(r *reader) string {
 	if imm != "" {
 		return imm
 	}
-	return reg(kind, xs == 1, value, flags...)
+	return reg(kind, xs == 1, value, flags)
 }
 
 // fields extracts a source: either an immediate's text, or the register
 // kind, size field, number and flags.
-func (a fixedSrc) fields(r *reader) (imm, kind string, xs int, value uint64, flags []string) {
+func (a fixedSrc) fields(r *reader) (imm, kind string, xs int, value uint64, flags flagSet) {
 	xl := r.bits(a.bit, 1)
 	x := r.bits(a.bit+1, 7)
 	xc := r.bits(a.bit+8, 1)
@@ -399,15 +420,15 @@ func (a fixedSrc) fields(r *reader) (imm, kind string, xs int, value uint64, fla
 	value = xl | x<<1
 	if xr != 0 {
 		if xc != 0 {
-			flags = append(flags, "cache")
+			flags |= fCache
 		}
 		if xd != 0 {
-			flags = append(flags, "discard")
+			flags |= fDiscard
 		}
 	} else {
 		value |= xc << 8
 		if xd == 0 {
-			return strconv.FormatUint(value&0xff, 10), "", 0, 0, nil
+			return strconv.FormatUint(value&0xff, 10), "", 0, 0, 0
 		}
 	}
 	kind = "r"
@@ -415,7 +436,7 @@ func (a fixedSrc) fields(r *reader) (imm, kind string, xs int, value uint64, fla
 		kind = "u"
 	}
 	if sx != 0 {
-		flags = append(flags, "sx")
+		flags |= fSX
 	}
 	return "", kind, xs, value, flags
 }

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"strings"
 	"testing"
 )
@@ -37,6 +38,21 @@ func TestGenG15RefusesWithoutGuessing(t *testing.T) {
 		"   4: 0e000000             <unsupported instr>\n"
 	if out != want {
 		t.Fatalf("%q", out)
+	}
+}
+
+// The error is printed once, by main, not also by cobra.
+func TestGenErrorIsNotPrintedByCobra(t *testing.T) {
+	cmd := RootCmd()
+	var out, errOut bytes.Buffer
+	cmd.SetOut(&out)
+	cmd.SetErr(&errOut)
+	cmd.SetArgs([]string{"--gen", "bogus", "--hex", "0800"})
+	if err := cmd.Execute(); err == nil {
+		t.Fatal("no error")
+	}
+	if out.Len() != 0 || errOut.Len() != 0 {
+		t.Fatalf("cobra printed %q / %q", out.String(), errOut.String())
 	}
 }
 

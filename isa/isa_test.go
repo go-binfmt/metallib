@@ -157,7 +157,7 @@ func TestValidate(t *testing.T) {
 
 func TestMinifloat(t *testing.T) {
 	for n, want := range map[uint8]string{0: "0.0", 0x70: "16.0", 0xf0: "-16.0", 0x01: "0.015625", 0x30: "1.0"} {
-		if got := string(appendMinifloat(nil, n)); got != want {
+		if got := string(AppendMinifloat(nil, n)); got != want {
 			t.Errorf("%#x: %s want %s", n, got, want)
 		}
 	}

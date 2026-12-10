@@ -43,14 +43,14 @@ func (d varDst) decode(r *reader) string {
 		if c {
 			value |= 1 << 16
 		}
-		s = reg("st", wide, value)
+		s = reg("st", wide, value, 0)
 	case u:
 		if c {
 			return "cr" + strconv.FormatUint(value>>1, 10)
 		}
-		s = reg("u", size, value)
+		s = reg("u", size, value, 0)
 	default:
-		s = reg("r", wide, value)
+		s = reg("r", wide, value, 0)
 	}
 	if bf && !size {
 		s += ".bfloat"
@@ -128,7 +128,7 @@ func (p varSrc) decode(r *reader) string {
 	n := r.bits(p.n, 1) != 0
 	a := r.bits(p.a, 1) != 0
 	bf := r.bits(p.b, 1) != 0
-	var flags []string
+	var flags flagSet
 	var s string
 	if u {
 		if d {
@@ -138,16 +138,16 @@ func (p varSrc) decode(r *reader) string {
 		if c {
 			return floatImmediate(value & 0xff)
 		}
-		s = reg("u", size, value)
+		s = reg("u", size, value, 0)
 	} else {
 		value |= h << 7
 		if c {
-			flags = append(flags, "cache")
+			flags |= fCache
 		}
 		if d {
-			flags = append(flags, "discard")
+			flags |= fDiscard
 		}
-		s = reg("r", size && !bf, value, flags...)
+		s = reg("r", size && !bf, value, flags)
 	}
 	if bf && !size {
 		s += ".bfloat"

@@ -333,6 +333,66 @@ func TestErrUnsupportedFFMA(t *testing.T) {
 	}
 }
 
+// decode_float_immediate of applegpu.py:925: sign * f / 64 for exponent 0,
+// sign * (16|f) * 2**(e-7) otherwise, printed as Python prints a float.
+func TestFloatImmediate(t *testing.T) {
+	for n, want := range map[uint64]string{
+		0x00: "0.0", 0x80: "-0.0", 0x01: "0.015625", 0x81: "-0.015625",
+		0x10: "0.25", 0x90: "-0.25", 0x70: "16.0", 0xff: "-31.0",
+	} {
+		if got := floatImmediate(n); got != want {
+			t.Errorf("floatImmediate(%#x) = %q, want %q", n, got, want)
+		}
+	}
+}
+
+// A stack destination of size field 3 is 64-bit, as upstream decodes it; a
+// register or uniform of that size is still refused.
+func TestStackSizeThreeIs64Bit(t *testing.T) {
+	if s, err := regName("st", 3, 6, 0); err != nil || s != "st3_st4" {
+		t.Errorf("st size 3: %q %v", s, err)
+	}
+	if _, err := regName("r", 3, 6, 0); !errors.Is(err, ErrOperand) {
+		t.Errorf("r size 3: %v", err)
+	}
+}
+
+// Allocations are exact under load. Each bound is the measured count, so a
+// regression that builds more strings fails.
+func TestAllocsPerDecode(t *testing.T) {
+	for _, c := range []struct {
+		hex string
+		max float64
+	}{
+		{"9f11543e0200f8c81014", 7},
+		{"9f00040802081840d0212a00", 8},
+		{"49050207", 7},
+		{"49040606030a020000000001", 9},
+	} {
+		code := mustHex(t, c.hex)
+		buf := make([]byte, 0, isa.MaxTextBytes)
+		got := testing.AllocsPerRun(100, func() { Decoder().AppendDecode(buf[:0], code) })
+		t.Logf("%s: %v allocs", c.hex, got)
+		if got > c.max {
+			t.Errorf("%s: %v allocs, bound %v", c.hex, got, c.max)
+		}
+	}
+}
+
+// The text bound is enforced at run time, as in package g13.
+func TestTextBoundIsEnforced(t *testing.T) {
+	defer func(old int) { maxText = old }(maxText)
+	maxText = 8
+	out, n, err := Decoder().AppendDecode([]byte("x"), mustHex(t, "49050207"))
+	if !errors.Is(err, ErrOperand) || n != 4 || string(out) != "xffma    " {
+		t.Errorf("got %q %d %v", out, n, err)
+	}
+	maxText = 17 + len("r4, r2, r3, r4") // exactly the text: not truncated
+	if _, _, err := Decoder().AppendDecode(nil, mustHex(t, "49050207")); err != nil {
+		t.Errorf("text of exactly the bound: %v", err)
+	}
+}
+
 // Operands the table cases do not reach; the texts are what the descriptors
 // give (descriptor-derived, not hardware).
 func TestOperandForms(t *testing.T) {
@@ -351,6 +411,8 @@ func TestOperandForms(t *testing.T) {
 		{"ffma src float immediate", ffma8(field{55, 1, 1}, field{15, 1, 1}, field{9, 6, 8}), "ffma             r0l, 0.25, r0l, r0l"},
 		{"ffma src uniform", ffma8(field{55, 1, 1}, field{9, 6, 8}), "ffma             r0l, u8l, r0l, r0l"},
 		{"imadd immediate sources", enc(12, field{0, 7, 0x1f}, field{7, 1, 1}, field{18, 1, 1}, field{41, 8, 5}), "imadd.first      st0l, 5, 0, 0, group 0"},
+		{"imadd dst 64-bit stack", enc(12, field{0, 7, 0x1f}, field{7, 1, 1}, field{18, 1, 1}, field{68, 2, 3}), "imadd.first      st0_st1, 0, 0, 0, group 0"},
+		{"ffma negative zero immediate", mustHex(t, "31921681B5718EEA"), "ffma             r3h, 0.296875, -0.0, u120.neg, wait "},
 		{"iadd dst stack", iadd(), "iadd.first       st0l, 0, 0, group 0"},
 		{"iadd dst cached register", iadd(field{32, 1, 1}, field{33, 1, 1}, field{68, 1, 1}), "iadd.first       r0l.cache, 0, 0"},
 	} {

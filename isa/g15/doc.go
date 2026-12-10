@@ -27,8 +27,8 @@
 //     consumes the whole instruction and so can keep walking the stream.
 //   - [ErrLengthMismatch]: the encoding matches a decoded form but the
 //     length rules disagree with that form's size.
-//   - [ErrTruncated], [ErrUnknownBits] and [ErrOperand] are shared with
-//     package g13.
+//   - [ErrTruncated], [ErrUnknownBits] and [ErrOperand] are aliases of the
+//     errors of package isa, which the G13 decoder returns too.
 //
 // The cases in testdata/cases.txt are of two kinds. Three iadd lines are
 // copied from upstream hardware tests. All the others are derived from the
