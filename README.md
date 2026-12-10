@@ -27,12 +27,18 @@ does not parse the bitcode.
 |---|---|
 | `archive`: Metal binary-archive container (fat header, Mach-O GPU slices, sections, symbols) | implemented (PR 2): bounded parser, fuzz target; hand-built fixtures only |
 | `isa` + generator: G13 (M1) decode tables from Mesa's `AGX2.xml`, checked against its 555 golden cases | done (555/555), PR 3 |
-| `cmd/agxdis`: command-line disassembler (raw bytes or `--hex`) | done, PR 3 |
-| G15 (M3) subset: length table, `imadd`, `iadd`, `ffma`, `fmadd` | planned, PR 4 |
+| `cmd/agxdis`: command-line disassembler (raw bytes or `--hex`; `--gen g13\|g15`, default g13) | done, PR 3; `--gen` in PR 4 |
+| `isa/g15`: G15 (M3) subset: the 97-opcode length table, `imadd`/`imsub`, `iadd`/`isub` (32-bit, shifted, 64-bit), `ffma` | done, PR 4 |
 | G14 (M2), G16 (M4) | research: no public ISA description for G16 |
 
 G13 is covered by two independent public descriptions (Mesa and dougallj).
-G15 coverage is partial and comes from a single source. Apple does not
+G15 coverage is partial and comes from a single source. `isa/g15` decodes
+only the instructions listed above; every other opcode is refused with a typed
+error (`ErrUnsupported` when its length is known, `ErrUnknownOpcode` when it is
+not), never guessed. Upstream has no `fmadd`: the fused multiply-add is
+`ffma`. Of its test cases only three `iadd` lines are copied from hardware
+runs; the rest are encoded by hand from the field descriptors, so they show the
+port matches its source, not silicon. Apple does not
 document the AGX instruction set; every table here is reverse-engineered by
 others and "likely to have mistakes" in their own words.
 
@@ -53,7 +59,10 @@ distributions of it must reproduce the BSD-3-Clause notice (clause 2), which is
 in [NOTICE](NOTICE): ship that file with any binary. `agxdis --help` names both
 copyright holders.
 
-`agxdis` stops after a `trap` instruction. Bytes that follow it are not
+`agxdis --gen g15` decodes only the G15 subset above and never stops early:
+`stop` and `trap` are not in it, so they are listed as unsupported.
+
+`agxdis` (G13) stops after a `trap` instruction. Bytes that follow it are not
 disassembled: their count goes to standard error and the exit status is
 non-zero, as it is for any unknown, truncated or not fully understood
 instruction.

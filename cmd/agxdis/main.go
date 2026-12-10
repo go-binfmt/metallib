@@ -1,9 +1,11 @@
-// Command agxdis disassembles Apple G13 (M1) GPU machine code given as raw
-// bytes or as hexadecimal text. It does not read Metal archives.
+// Command agxdis disassembles Apple G13 (M1) GPU machine code, or with --gen
+// g15 the publicly known subset of G15 (M3), given as raw bytes or as
+// hexadecimal text. It does not read Metal archives.
 //
 // The listing layout follows dougallj/applegpu (BSD-3-Clause, Copyright (c)
-// 2021 Dougall Johnson), whose notice is in NOTICE; the instruction tables
-// come from Mesa (MIT, Copyright 2025 Valve Corporation).
+// 2021 Dougall Johnson), whose notice is in NOTICE; the G13 instruction
+// tables come from Mesa (MIT, Copyright 2025 Valve Corporation) and the G15
+// encodings from TellowKrinkle/applegpu, branch M3 (BSD-3-Clause).
 package main
 
 import (
@@ -19,6 +21,7 @@ import (
 
 	"github.com/go-macos/metallib/isa"
 	"github.com/go-macos/metallib/isa/g13"
+	"github.com/go-macos/metallib/isa/g15"
 )
 
 var osExit = os.Exit
@@ -28,12 +31,15 @@ const maxInput = 64 << 20
 
 // RootCmd returns the command line.
 func RootCmd() *cobra.Command {
-	var hexText string
+	var hexText, gen string
 	cmd := &cobra.Command{
 		Use:   "agxdis [flags] [FILE|-]",
 		Short: "disassemble Apple G13 GPU machine code",
 		Long: `Disassemble raw G13 machine code from FILE (or - for standard input), or
-hexadecimal text given with --hex. Decoding stops after a trap instruction;
+hexadecimal text given with --hex. --gen g15 selects the M3 decoder, which
+knows only imadd, imsub, iadd, isub and ffma (every other instruction is
+listed as <unsupported instr> or <unknown instr>, with its length when known)
+and has no trap handling. For g13, decoding stops after a trap instruction;
 bytes that follow it are not disassembled and make the exit status non-zero
 (the count goes to standard error). An unknown, truncated or not fully
 understood instruction also makes the exit status non-zero.
@@ -44,6 +50,10 @@ Valve Corporation). See NOTICE in the source repository.`,
 		Args:         cobra.MaximumNArgs(1),
 		SilenceUsage: true,
 		RunE: func(cmd *cobra.Command, args []string) error {
+			dec, stopAtTrap, err := newDecoder(gen)
+			if err != nil {
+				return err
+			}
 			var code []byte
 			switch {
 			case hexText != "" && len(args) > 0:
@@ -72,9 +82,10 @@ Valve Corporation). See NOTICE in the source repository.`,
 			default:
 				return errors.New("no input: give a file, - or --hex")
 			}
-			return disassemble(cmd.OutOrStdout(), code)
+			return list(cmd.OutOrStdout(), code, dec, stopAtTrap)
 		},
 	}
+	cmd.Flags().StringVar(&gen, "gen", "g13", "GPU generation: g13 (M1) or g15 (M3, a subset)")
 	cmd.Flags().StringVar(&hexText, "hex", "", "disassemble this hexadecimal text instead of a file")
 	return cmd
 }
@@ -92,14 +103,37 @@ func readAll(r io.Reader) ([]byte, error) {
 
 // disassemble prints one line per instruction, "offset: bytes  text", and
 // reports whether anything could not be decoded.
-func disassemble(out io.Writer, code []byte) (err error) {
+func disassemble(out io.Writer, code []byte) error {
+	return list(out, code, g13.Decoder(), true)
+}
+
+// decoder is what a GPU generation provides: g13.Dec and g15.Dec.
+type decoder interface {
+	AppendDecode(dst, code []byte) ([]byte, int, error)
+}
+
+// newDecoder returns the decoder of a generation and whether it stops the
+// listing at a trap. Only G13 does: G15 has no decoded trap or stop (both
+// are refused as unsupported), so its listing always runs to the end.
+func newDecoder(gen string) (dec decoder, stopAtTrap bool, err error) {
+	switch gen {
+	case "g13":
+		return g13.Decoder(), true, nil
+	case "g15":
+		return g15.Decoder(), false, nil
+	}
+	// The G13 decoder comes back with the error so that a caller that forgets
+	// the error check still holds a usable decoder, never a nil interface.
+	return g13.Decoder(), true, fmt.Errorf("--gen: unknown generation %q (want g13 or g15)", gen)
+}
+
+func list(out io.Writer, code []byte, dec decoder, stopAtTrap bool) (err error) {
 	w := bufio.NewWriter(out)
 	defer func() { // every exit path flushes; a flush failure is not lost
 		if ferr := w.Flush(); err == nil {
 			err = ferr
 		}
 	}()
-	dec := g13.Decoder()
 	var bad, leftover int
 	var line []byte
 	text := make([]byte, 0, isa.MaxTextBytes)
@@ -115,7 +149,7 @@ func disassemble(out io.Writer, code []byte) (err error) {
 			return werr
 		}
 		i += n
-		if string(text) == "trap" {
+		if stopAtTrap && string(text) == "trap" {
 			leftover = len(code) - i
 			break
 		}
