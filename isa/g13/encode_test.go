@@ -8,7 +8,8 @@ import (
 
 // aliasCases are the Mesa encodings whose bytes differ from ours although both
 // decode to the same text and length: the description lists two bit patterns for
-// one printed form (here "lsl 2" is the value of two enum entries).
+// one printed form. Here the memindex 4095 is encodable both as a signed and as
+// an unsigned value (bit 25), and the two words differ only in that bit.
 var aliasCases = map[string]bool{
 	"0541f00f0fc8f20f": true,
 }

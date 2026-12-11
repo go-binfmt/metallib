@@ -55,11 +55,14 @@ const maxAbsent = 64
 // values lists the field values that spell a, lowest first. A field too wide
 // to enumerate is probed case by case; every probe is checked against the
 // decoder's own reading.
-func (t *opTable) values(a Arg) []uint64 {
+//
+// The probed values are appended to buf, so a caller with a small array on its
+// stack does not allocate.
+func (t *opTable) values(a Arg, buf []uint64) []uint64 {
 	if t.enc == nil {
 		return t.vals[a]
 	}
-	var out []uint64
+	out := buf[:0]
 	for i := range t.enc.Cases {
 		c := &t.enc.Cases[i]
 		if c.Kind == nil {
@@ -222,18 +225,19 @@ func (e *Encoder) Encode(dst []byte, mnemonic string, args ...Arg) ([]byte, erro
 		return dst, &EncodeError{Mnemonic: mnemonic, Index: -1, Err: ErrUnknownMnemonic}
 	}
 	// Report the refusal of the candidate that got furthest.
-	var best *EncodeError
+	// A refused form is a value: only the error finally returned is allocated.
+	var best EncodeError
 	for _, i := range cands {
-		out, err := e.encodeIns(dst, &e.d.isa.Instrs[i], mnemonic, args)
-		if err == nil {
+		out, ee := e.encodeIns(dst, &e.d.isa.Instrs[i], mnemonic, args)
+		if ee.Err == nil {
 			return out, nil
 		}
-		ee := err.(*EncodeError)
-		if best == nil || progress(ee, len(args)) > progress(best, len(args)) {
+		if best.Err == nil || progress(&ee, len(args)) > progress(&best, len(args)) {
 			best = ee
 		}
 	}
-	return dst, best
+	ret := best // the only allocation, on the refusal path
+	return dst, &ret
 }
 
 // progress ranks a refusal by how many operands the candidate consumed: a
@@ -252,7 +256,12 @@ func (e *Encoder) EncodeName(dst []byte, name string, args ...Arg) ([]byte, erro
 	if !ok {
 		return dst, &EncodeError{Mnemonic: name, Index: -1, Err: ErrUnknownMnemonic}
 	}
-	return e.encodeIns(dst, &e.d.isa.Instrs[i], name, args)
+	out, ee := e.encodeIns(dst, &e.d.isa.Instrs[i], name, args)
+	if ee.Err != nil {
+		ret := ee
+		return dst, &ret
+	}
+	return out, nil
 }
 
 type solver struct {
@@ -263,6 +272,11 @@ type solver struct {
 	bestErr error
 	steps   int  // solve calls so far
 	over    bool // steps passed maxSolverSteps
+	// a complete assignment was found that does not read back as ins
+	mismatch bool
+	// the word and length of the solution
+	w      Word
+	length int
 }
 
 // maxSolverSteps bounds the work of one Encode: a real instruction needs a few
@@ -309,11 +323,11 @@ func put(x st, bits Bits, v uint64) (st, bool) {
 	return st{x.w.Or(dep), x.set.Or(m)}, true
 }
 
-func (e *Encoder) encodeIns(dst []byte, ins *Instruction, mnemonic string, args []Arg) ([]byte, error) {
+func (e *Encoder) encodeIns(dst []byte, ins *Instruction, mnemonic string, args []Arg) ([]byte, EncodeError) {
 	s := solver{e: e, ins: ins, args: args, best: -1}
-	r, ok := s.solve(0, 0, st{ins.Exact.Value, ins.Exact.Mask})
-	if s.over {
-		return dst, &EncodeError{Mnemonic: mnemonic, Index: -1, Err: ErrNotEncodable}
+	_, ok := s.solve(0, 0, st{ins.Exact.Value, ins.Exact.Mask})
+	if s.over || (!ok && s.mismatch) {
+		return dst, EncodeError{Mnemonic: mnemonic, Index: -1, Err: ErrNotEncodable}
 	}
 	if !ok {
 		idx := s.best
@@ -322,9 +336,20 @@ func (e *Encoder) encodeIns(dst []byte, ins *Instruction, mnemonic string, args 
 			idx = -1
 			err = ErrOperandCount
 		}
-		return dst, &EncodeError{Mnemonic: mnemonic, Index: idx, Err: err}
+		return dst, EncodeError{Mnemonic: mnemonic, Index: idx, Err: err}
 	}
-	w := r.w
+	w, length := s.w, s.length
+	for i := 0; i < length; i++ {
+		dst = append(dst, byte(w[i>>3]>>(uint(i&7)*8)))
+	}
+	return dst, EncodeError{}
+}
+
+// finish turns a complete assignment into the word and length it encodes to,
+// and reports whether the disassembler reads that word back as this
+// instruction; if not, the search goes on with the next candidate value.
+func (s *solver) finish(w Word) (Word, int, bool) {
+	ins := s.ins
 	length := ins.Length[0]
 	if len(ins.Length) == 2 {
 		bit := Word{}.Set(ins.LengthBit)
@@ -335,15 +360,12 @@ func (e *Encoder) encodeIns(dst []byte, ins *Instruction, mnemonic string, args 
 		}
 	}
 	if w.Overlaps(notWord(LowMask(length * 8))) {
-		return dst, &EncodeError{Mnemonic: mnemonic, Index: -1, Err: ErrNotEncodable}
+		return w, length, false
 	}
-	if got, gl := e.d.match(w); got != ins || gl != length {
-		return dst, &EncodeError{Mnemonic: mnemonic, Index: -1, Err: ErrNotEncodable}
+	if got, gl := s.e.d.match(w); got != ins || gl != length {
+		return w, length, false
 	}
-	for i := 0; i < length; i++ {
-		dst = append(dst, byte(w[i>>3]>>(uint(i&7)*8)))
-	}
-	return dst, nil
+	return w, length, true
 }
 
 func (s *solver) solve(slot, pos int, x st) (st, bool) {
@@ -356,6 +378,12 @@ func (s *solver) solve(slot, pos int, x st) (st, bool) {
 	total := nd + ns + ni + len(ins.Modifiers)
 	if slot == total {
 		if pos == len(s.args) {
+			w, length, ok := s.finish(x.w)
+			if !ok {
+				s.mismatch = true
+				return x, false
+			}
+			s.w, s.length = w, length
 			return x, true
 		}
 		if s.args[pos].Kind == KindName {
@@ -443,9 +471,10 @@ func (s *solver) fitOperand(op *Operand, a Arg, dest bool, k int) (Bits, uint64,
 		v, found := t.absent(k)
 		return op.Bits, v, found, nil
 	}
-	vs := t.values(a.key())
+	var scratch [8]uint64
+	vs := t.values(a.key(), scratch[:])
 	if len(vs) == 0 {
-		if a.Kind == KindNum {
+		if a.Kind == KindNum || a.Kind == KindBig {
 			return nil, 0, false, ErrOperandRange
 		}
 		return nil, 0, false, ErrBadOperand
@@ -459,6 +488,9 @@ func (s *solver) fitOperand(op *Operand, a Arg, dest bool, k int) (Bits, uint64,
 func (s *solver) fitImmediate(im *Immediate, a Arg, k int) (Bits, uint64, bool, error) {
 	if en := s.e.d.enum(im.Kind); en != nil {
 		return s.fitEnum(en, im.Bits, a, k)
+	}
+	if a.Kind == KindBig {
+		return nil, 0, false, ErrOperandRange
 	}
 	if a.Kind != KindNum {
 		return nil, 0, false, s.nameErr(a)

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+	"unicode"
 )
 
 // Operand kinds of an Arg. They are the kinds the decoder renders.
@@ -18,6 +19,7 @@ const (
 	KindSS      = "ss"      // ss3
 	KindBlank   = "blank"   // "_": an absent destination
 	KindName    = "name"    // a modifier name: sat, auto_lod, ...
+	KindBig     = "big"     // an integer literal outside int64: never encodable
 )
 
 // Arg flags: the decorations the listing prints around or after a register.
@@ -54,9 +56,11 @@ func RegHi(n int) Arg { return Arg{Kind: KindReg, Num: uint64(n)*2 + 1, Size: 16
 func Reg64(n int) Arg { return Arg{Kind: KindReg, Num: uint64(n) * 2, Size: 64, Count: 1} }
 
 // Regs is the group of count consecutive 32-bit registers starting at rN
-// (r4_r5_r6_r7).
+// (r4_r5_r6_r7). A count outside 0..255 is clamped, not wrapped, so it still
+// names no register group; like a negative register number, which the
+// constructors keep as an out-of-range value, it is refused by Encode.
 func Regs(n, count int) Arg {
-	return Arg{Kind: KindReg, Num: uint64(n) * 2, Size: 32, Count: uint8(count)}
+	return Arg{Kind: KindReg, Num: uint64(n) * 2, Size: 32, Count: uint8(min(max(count, 0), 255))}
 }
 
 // Uni is the 32-bit uniform uN.
@@ -116,7 +120,7 @@ func (a Arg) AppendText(dst []byte) []byte {
 	switch a.Kind {
 	case KindBlank:
 		return append(dst, '_')
-	case KindName:
+	case KindName, KindBig:
 		return append(dst, a.Name...)
 	}
 	switch a.Kind {
@@ -127,7 +131,7 @@ func (a Arg) AppendText(dst []byte) []byte {
 	case KindCF, KindTS, KindSS:
 		dst = append(dst, a.Kind...)
 		dst = strconv.AppendUint(dst, a.Num, 10)
-	default:
+	case KindReg, KindUniform:
 		if a.Flags&FlagDiscard != 0 {
 			dst = append(dst, '^')
 		}
@@ -150,6 +154,8 @@ func (a Arg) AppendText(dst []byte) []byte {
 				dst = append(dst, "lh"[reg&1])
 			}
 		}
+	default: // the zero Arg or an unknown kind: only the spelling, if any
+		dst = append(dst, a.Name...)
 	}
 	if a.Flags&FlagAbs != 0 {
 		dst = append(dst, ".abs"...)
@@ -290,11 +296,14 @@ func parseBody(s string) (Arg, bool) {
 			}
 			return Arg{}, false
 		}
-		v, err := strconv.ParseInt(s, 10, 64)
-		if err != nil {
-			return Arg{}, false
+		v, st := parseDecimal(s)
+		switch st {
+		case decOK:
+			return Imm(v), true
+		case decBig:
+			return Arg{Kind: KindBig}, true
 		}
-		return Imm(v), true
+		return Arg{}, false
 	}
 	for _, k := range [...]string{"cf", "ts", "ss"} {
 		if strings.HasPrefix(s, k) {
@@ -304,6 +313,47 @@ func parseBody(s string) (Arg, bool) {
 		}
 	}
 	return parseRegs(s)
+}
+
+const (
+	decOK  = iota // an integer that fits int64
+	decNot        // not an integer literal
+	decBig        // an integer literal outside int64
+)
+
+// parseDecimal reads an optionally negative decimal literal. It is
+// strconv.ParseInt without the error value, which allocates on every token
+// that is not a number ("2d", "xyzw"), and it tells an overflow from a
+// non-number.
+func parseDecimal(s string) (int64, int) {
+	neg := s != "" && s[0] == '-'
+	if neg {
+		s = s[1:]
+	}
+	if s == "" {
+		return 0, decNot
+	}
+	for i := 0; i < len(s); i++ {
+		if s[i] < '0' || s[i] > '9' {
+			return 0, decNot
+		}
+	}
+	var u uint64
+	limit := uint64(1)<<63 - 1
+	if neg {
+		limit++
+	}
+	for i := 0; i < len(s); i++ {
+		d := uint64(s[i] - '0')
+		if u > (limit-d)/10 {
+			return 0, decBig
+		}
+		u = u*10 + d
+	}
+	if neg {
+		return -int64(u), decOK
+	}
+	return int64(u), decOK
 }
 
 func parseUint(s string) (uint64, bool) {
@@ -385,7 +435,12 @@ func ParseLine(line string, buf []Arg) (mnemonic string, args []Arg, err error) 
 	if line == "" {
 		return "", buf[:0], fmt.Errorf("%w: empty line", ErrSyntax)
 	}
-	mnemonic, rest, _ := strings.Cut(line, " ")
+	// The mnemonic ends at the first blank of any kind (space, tab, ...).
+	end := strings.IndexFunc(line, unicode.IsSpace)
+	mnemonic, rest := line, ""
+	if end >= 0 {
+		mnemonic, rest = line[:end], line[end:]
+	}
 	args = buf[:0]
 	rest = strings.TrimSpace(rest)
 	for rest != "" {

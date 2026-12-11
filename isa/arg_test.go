@@ -96,28 +96,37 @@ func TestParseBodyRefusals(t *testing.T) {
 		t.Fatalf("16-register group: %+v %v", a, ok)
 	}
 	for _, s := range []string{
-		"",                     // empty
-		"d",                    // width only
-		"r",                    // no number
-		"rx",                   // not a number
-		"r1x",                  // trailing junk
-		"r1234567890",          // ten digits
-		"r0_",                  // trailing separator
-		"r0__r1",               // empty item
-		"_r0",                  // empty first item
-		"r0_r2",                // not consecutive
-		"r0_u1",                // mixed kinds
-		"r0_r1l",               // mixed widths
-		"dr0l",                 // 64-bit half
-		"12x",                  // bad number
-		"-",                    // sign only
-		"1.25x",                // not a minifloat
-		"99999999999999999999", // overflows int64
-		"cfx",                  // cf without a number
-		sixteen + "_r16",       // 17 registers
+		"",               // empty
+		"d",              // width only
+		"r",              // no number
+		"rx",             // not a number
+		"r1x",            // trailing junk
+		"r1234567890",    // ten digits
+		"r0_",            // trailing separator
+		"r0__r1",         // empty item
+		"_r0",            // empty first item
+		"r0_r2",          // not consecutive
+		"r0_u1",          // mixed kinds
+		"r0_r1l",         // mixed widths
+		"dr0l",           // 64-bit half
+		"12x",            // bad number
+		"-",              // sign only
+		"1.25x",          // not a minifloat
+		"cfx",            // cf without a number
+		sixteen + "_r16", // 17 registers
 	} {
 		if a, ok := parseBody(s); ok || a != (Arg{}) {
 			t.Errorf("%q: got %+v ok=%v, want a refusal", s, a, ok)
+		}
+	}
+}
+
+// A decimal that overflows int64 is an operand of its own kind, refused later
+// as out of range, never a register or a name.
+func TestParseBodyOverflowIsBig(t *testing.T) {
+	for _, s := range []string{"99999999999999999999", "-99999999999999999999"} {
+		if a, ok := parseBody(s); !ok || a.Kind != KindBig {
+			t.Errorf("%q: got %+v ok=%v, want KindBig", s, a, ok)
 		}
 	}
 }

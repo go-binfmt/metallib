@@ -15,6 +15,8 @@ func TestAssembleRefusals(t *testing.T) {
 		{"frobnicate r0", isa.ErrUnknownMnemonic},
 		{"ldimm r0l, 4294967296", isa.ErrOperandRange},
 		{"ldimm r0l, -4294967296", isa.ErrOperandRange},
+		{"ldimm r0l, 99999999999999999999", isa.ErrOperandRange},
+		{"ldimm r0l, -99999999999999999999", isa.ErrOperandRange},
 		{"ldimm cf0, 0", isa.ErrBadOperand},
 		{"ldimm 5, 0", isa.ErrOperandRange},
 		{"ldimm r0l", isa.ErrOperandCount},

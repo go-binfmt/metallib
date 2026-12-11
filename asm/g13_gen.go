@@ -2,7 +2,7 @@
 //
 // One method per mnemonic of the G13 description. A method takes the operands
 // in listing order (destinations, sources, immediates, then modifiers) as the
-// typed isa.Arg values (isa.Reg, isa.Num, isa.Name...) and reports a typed
+// typed isa.Arg values (isa.Reg, isa.Imm, isa.Mod...) and reports a typed
 // refusal (isa.ErrOperandRange, isa.ErrUnsupportedModifier, ...).
 
 package asm

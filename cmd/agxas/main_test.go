@@ -205,7 +205,10 @@ func runReader(t *testing.T, in io.Reader, args ...string) (string, error) {
 }
 
 func TestInputBounds(t *testing.T) {
-	// Exactly maxInput bytes of comment is accepted; one more is refused.
+	// Exactly maxInput bytes of comment is accepted; one more is refused. The
+	// bound is lowered so that the test does not push 64 MiB through the tool.
+	defer func(old int) { maxInput = old }(maxInput)
+	maxInput = 4096
 	atBound := strings.Repeat("#\n", maxInput/2)
 	if len(atBound) != maxInput {
 		t.Fatal("maxInput must be even for this test")
@@ -221,6 +224,34 @@ func TestInputBounds(t *testing.T) {
 	}
 	if _, err := run(t, "", "--text", atBound+"#"); err == nil || !strings.Contains(err.Error(), "larger than") {
 		t.Fatalf("oversized --text: %v", err)
+	}
+}
+
+func TestDefaultInputBound(t *testing.T) {
+	if maxInput != 64<<20 {
+		t.Fatalf("maxInput = %d, want 64 MiB", maxInput)
+	}
+}
+
+// A '#' comments out the rest of its line, ';' included.
+func TestTextComments(t *testing.T) {
+	want, err := run(t, "", "--hex", "--text", "imadd r0, r1, r2, r3")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, text := range []string{
+		"imadd r0, r1, r2, r3 # note; imadd r0, r1, r2, r3",
+		"# one\nimadd r0, r1, r2, r3; # two; imadd r0, r1, r2, r3",
+		"imadd r0, r1, r2, r3; # c",
+	} {
+		got, err := run(t, "", "--hex", "--text", text)
+		if err != nil || got != want {
+			t.Errorf("%q: got %q, %v; want %q", text, got, err, want)
+		}
+	}
+	got, err := run(t, "", "--hex", "--text", "# note; imadd r0, r1, r2, r3")
+	if err != nil || strings.TrimSpace(got) != "" {
+		t.Errorf("all-comment line: got %q, %v; want no code", got, err)
 	}
 }
 

@@ -24,10 +24,10 @@ import (
 var osExit = os.Exit
 
 // maxInput bounds what is read from a file or stdin; maxLine bounds one line.
-const (
-	maxInput = 64 << 20
-	maxLine  = 1 << 20
-)
+const maxLine = 1 << 20
+
+// maxInput is a variable so that a test can lower it.
+var maxInput = 64 << 20
 
 // RootCmd returns the command line.
 func RootCmd() *cobra.Command {
@@ -75,7 +75,7 @@ See NOTICE in the source repository.`,
 				if len(text) > maxInput {
 					return fmt.Errorf("--text larger than %d bytes", maxInput)
 				}
-				src = []byte(strings.ReplaceAll(text, ";", "\n"))
+				src = []byte(textSource(text))
 			case len(args) == 1 && args[0] != "-":
 				f, err := os.Open(args[0])
 				if err != nil {
@@ -114,8 +114,23 @@ See NOTICE in the source repository.`,
 	return cmd
 }
 
+// textSource turns the --text value into lines: a '#' starts a comment that
+// runs to the end of its line, ';' included, and what is left of each line is
+// split at ';'.
+func textSource(text string) string {
+	var b strings.Builder
+	for _, line := range strings.Split(text, "\n") {
+		if i := strings.IndexByte(line, '#'); i >= 0 {
+			line = line[:i]
+		}
+		b.WriteString(strings.ReplaceAll(line, ";", "\n"))
+		b.WriteByte('\n')
+	}
+	return b.String()
+}
+
 func readAll(r io.Reader) ([]byte, error) {
-	b, err := io.ReadAll(io.LimitReader(r, maxInput+1))
+	b, err := io.ReadAll(io.LimitReader(r, int64(maxInput)+1))
 	if err != nil {
 		return nil, err
 	}

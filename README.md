@@ -46,9 +46,11 @@ Round trip on the 555 Mesa cases: every case round-trips as text
 (`decode(encode(text)) == text`). Byte for byte, 533 are identical to Mesa's
 bytes; 21 differ because Mesa sets the length bit although the short form
 suffices (`lstore`, `lload`, `ldcf`, `iter`, `stack_adjust`: the encoder always
-emits the shortest form); 1 is an alias (`load ... lsl 2`, where two enum
-values share the printed name). Re-encoding the encoder's own output is a
-fixed point. `Assemble` does not allocate.
+emits the shortest form); 1 is an alias (memindex 4095 is encodable both
+as a signed and as an unsigned value, which differ only in bit 25). Re-encoding
+the encoder's own output is a fixed point. `Assemble` does not allocate on the
+555 golden lines (asserted by `TestAssembleGoldenDoesNotAllocate`); a refusal
+allocates its error.
 
 G13 is covered by two independent public descriptions (Mesa and dougallj).
 G15 coverage is partial and comes from a single source. `isa/g15` decodes

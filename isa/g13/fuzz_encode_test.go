@@ -91,6 +91,30 @@ func TestAssembleDoesNotAllocate(t *testing.T) {
 	}
 }
 
+// Every golden line assembles without allocating, including those whose
+// first candidate form (icsel before fcsel) is refused on the way.
+func TestAssembleGoldenDoesNotAllocate(t *testing.T) {
+	_, texts := loadCases(t)
+	buf := make([]byte, 0, 64)
+	for _, line := range texts {
+		Assemble(buf[:0], line)
+	}
+	bad := 0
+	for _, line := range texts {
+		n := testing.AllocsPerRun(5, func() {
+			buf, _ = Assemble(buf[:0], line)
+		})
+		if n != 0 {
+			if bad++; bad <= 5 {
+				t.Errorf("Assemble(%q) allocates %v times per call", line, n)
+			}
+		}
+	}
+	if bad > 0 {
+		t.Errorf("%d of %d lines allocate", bad, len(texts))
+	}
+}
+
 func BenchmarkAssemble(b *testing.B) {
 	_, texts := loadCases(b)
 	enc := Encoder()
