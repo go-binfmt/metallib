@@ -136,10 +136,13 @@ func (e *Encoder) Decoder() *Decoder { return e.d }
 // Has reports whether name is the name of an instruction.
 func (e *Encoder) Has(name string) bool { _, ok := e.byName[name]; return ok }
 
+// badKindTable is shared by every operand whose encoding kind is unknown.
+var badKindTable = &opTable{err: ErrBadOperand}
+
 func (e *Encoder) table(op *Operand) *opTable {
 	idx, ok := e.encIdx[op.Kind]
 	if !ok {
-		return &opTable{err: ErrBadOperand}
+		return badKindTable
 	}
 	k := tabKey{idx, op.Bits.Size()}
 	e.mu.Lock()
@@ -261,7 +264,14 @@ type solver struct {
 	args    []Arg
 	best    int
 	bestErr error
+	steps   int  // solve calls so far
+	over    bool // steps passed maxSolverSteps
 }
+
+// maxSolverSteps bounds the work of one Encode: a real instruction needs a few
+// hundred calls, so a description that makes the search run away is refused
+// instead of looped on.
+const maxSolverSteps = 1 << 16
 
 // st is the word under construction and the bits already decided: fields may
 // share bits (the LOD operand and the lod_type modifier do), and a value that
@@ -302,6 +312,9 @@ func put(x st, bits Bits, v uint64) (st, bool) {
 func (e *Encoder) encodeIns(dst []byte, ins *Instruction, mnemonic string, args []Arg) ([]byte, error) {
 	s := solver{e: e, ins: ins, args: args, best: -1}
 	r, ok := s.solve(0, 0, st{ins.Exact.Value, ins.Exact.Mask})
+	if s.over {
+		return dst, &EncodeError{Mnemonic: mnemonic, Index: -1, Err: ErrNotEncodable}
+	}
 	if !ok {
 		idx := s.best
 		err := s.bestErr
@@ -334,6 +347,10 @@ func (e *Encoder) encodeIns(dst []byte, ins *Instruction, mnemonic string, args 
 }
 
 func (s *solver) solve(slot, pos int, x st) (st, bool) {
+	if s.steps++; s.steps > maxSolverSteps {
+		s.over = true
+		return x, false
+	}
 	ins := s.ins
 	nd, ns, ni := len(ins.Dests), len(ins.Sources), len(ins.Immediates)
 	total := nd + ns + ni + len(ins.Modifiers)
@@ -370,7 +387,7 @@ func (s *solver) solve(slot, pos int, x st) (st, bool) {
 	}
 	for k := 0; ; k++ {
 		bits, v, ok := s.omit(slot, k)
-		if !ok {
+		if !ok || s.over {
 			break
 		}
 		if nx, ok := put(x, bits, v); ok {

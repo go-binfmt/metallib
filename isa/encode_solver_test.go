@@ -101,3 +101,28 @@ func TestOmitHasOneValue(t *testing.T) {
 		t.Error("flag: a second omitted value")
 	}
 }
+
+// An operand of a kind with no table is refused before the lookup that would
+// allocate its key.
+func TestFitOperandRefusalDoesNotAllocate(t *testing.T) {
+	s := newTestSolver(Instruction{Sources: []Operand{{Kind: "zz", Bits: Bits{{0, 15}}}}})
+	op, a := &s.ins.Sources[0], Reg(0)
+	s.fitOperand(op, a, false, 0)
+	if n := testing.AllocsPerRun(100, func() { s.fitOperand(op, a, false, 0) }); n != 0 {
+		t.Errorf("%v allocs per refusal", n)
+	}
+}
+
+// The search is bounded: past maxSolverSteps it gives up, at the bound it does not.
+func TestSolverStepBound(t *testing.T) {
+	s := newTestSolver(Instruction{})
+	s.steps = maxSolverSteps - 1
+	if _, ok := s.solve(0, 0, st{}); !ok || s.over {
+		t.Errorf("at the bound: ok %v over %v", ok, s.over)
+	}
+	s = newTestSolver(Instruction{})
+	s.steps = maxSolverSteps
+	if _, ok := s.solve(0, 0, st{}); ok || !s.over {
+		t.Errorf("past the bound: ok %v over %v", ok, s.over)
+	}
+}
