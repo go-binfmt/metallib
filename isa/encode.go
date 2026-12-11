@@ -273,6 +273,9 @@ type solver struct {
 // instead of looped on.
 const maxSolverSteps = 1 << 16
 
+// solverStepLimit is maxSolverSteps; a test lowers it to reach the refusal.
+var solverStepLimit = maxSolverSteps
+
 // st is the word under construction and the bits already decided: fields may
 // share bits (the LOD operand and the lod_type modifier do), and a value that
 // contradicts a decided bit is not a candidate.
@@ -347,7 +350,7 @@ func (e *Encoder) encodeIns(dst []byte, ins *Instruction, mnemonic string, args 
 }
 
 func (s *solver) solve(slot, pos int, x st) (st, bool) {
-	if s.steps++; s.steps > maxSolverSteps {
+	if s.steps++; s.steps > solverStepLimit {
 		s.over = true
 		return x, false
 	}

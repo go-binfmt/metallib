@@ -126,3 +126,24 @@ func TestSolverStepBound(t *testing.T) {
 		t.Errorf("past the bound: ok %v over %v", ok, s.over)
 	}
 }
+
+// A search that runs past its bound is ErrNotEncodable, not a count or range error.
+func TestEncodeSearchBoundIsARefusal(t *testing.T) {
+	old := solverStepLimit
+	solverStepLimit = 0
+	defer func() { solverStepLimit = old }()
+	d := refusalDecoder(Instruction{Dests: []Operand{{Kind: "n", Bits: Bits{{0, 15}}}}})
+	_, err := NewEncoder(d).Encode(nil, "x", Blank())
+	var ee *EncodeError
+	if !errors.Is(err, ErrNotEncodable) || !errors.As(err, &ee) || ee.Index != -1 {
+		t.Errorf("err = %v", err)
+	}
+}
+
+// A number placed in an operand of an unknown kind is a bad operand, not a range error.
+func TestFitOperandUnknownKindNumber(t *testing.T) {
+	s := newTestSolver(Instruction{Sources: []Operand{{Kind: "zz", Bits: Bits{{0, 15}}}}})
+	if _, _, _, err := s.fitOperand(&s.ins.Sources[0], Imm(1), false, 0); err != ErrBadOperand {
+		t.Errorf("err = %v", err)
+	}
+}
