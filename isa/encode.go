@@ -136,13 +136,10 @@ func (e *Encoder) Decoder() *Decoder { return e.d }
 // Has reports whether name is the name of an instruction.
 func (e *Encoder) Has(name string) bool { _, ok := e.byName[name]; return ok }
 
-// badKindTable is shared by every operand whose encoding kind is unknown.
-var badKindTable = &opTable{err: ErrBadOperand}
-
 func (e *Encoder) table(op *Operand) *opTable {
 	idx, ok := e.encIdx[op.Kind]
 	if !ok {
-		return badKindTable
+		return &opTable{err: ErrBadOperand}
 	}
 	k := tabKey{idx, op.Bits.Size()}
 	e.mu.Lock()
