@@ -29,7 +29,28 @@ does not parse the bitcode.
 | `isa` + generator: G13 (M1) decode tables from Mesa's `AGX2.xml`, checked against its 555 golden cases | done (555/555), PR 3 |
 | `cmd/agxdis`: command-line disassembler (raw bytes or `--hex`; `--gen g13\|g15`, default g13) | done, PR 3; `--gen` in PR 4 |
 | `isa/g15`: G15 (M3) subset: the 97-opcode length table, `imadd`/`imsub`, `iadd`/`isub` (32-bit, shifted, 64-bit), `ffma` | done, PR 4 |
+| `isa` encoder, `isa/g13.Assemble`, `asm` (typed `Assembler`, one method per mnemonic, generated), `cmd/agxas` | done (milestone 2), G13 only; G15 is refused with `asm.ErrUnsupportedGeneration` |
 | G14 (M2), G16 (M4) | research: no public ISA description for G16 |
+
+### Assembler
+
+The encoder inverts the decoder's own operand model, so the two cannot
+disagree. `g13.Assemble(dst, "imadd r0, r1, r2, r3")` appends the bytes;
+`asm.NewAssembler(asm.G13)` offers `Asm(line)`, `Emit(name, ops...)` and one
+generated method per mnemonic (`a.Imadd(isa.Reg(0), ...)`; the methods take
+`...isa.Arg` built with typed constructors, not per-operand Go parameters).
+`agxas` reads a file, `-` or `--text`, accepts `agxdis` listings with
+`--listing`, and writes raw bytes or `--hex`.
+
+Round trip on the 555 Mesa cases: every case round-trips as text
+(`decode(encode(text)) == text`). Byte for byte, 533 are identical to Mesa's
+bytes; 21 differ because Mesa sets the length bit although the short form
+suffices (`lstore`, `lload`, `ldcf`, `iter`, `stack_adjust`: the encoder always
+emits the shortest form); 1 is an alias (memindex 4095 is encodable both
+as a signed and as an unsigned value, which differ only in bit 25). Re-encoding
+the encoder's own output is a fixed point. `Assemble` does not allocate on the
+555 golden lines (asserted by `TestAssembleGoldenDoesNotAllocate`); a refusal
+allocates its error.
 
 G13 is covered by two independent public descriptions (Mesa and dougallj).
 G15 coverage is partial and comes from a single source. `isa/g15` decodes
