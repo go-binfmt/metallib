@@ -101,7 +101,12 @@ func TestAssembleGoldenDoesNotAllocate(t *testing.T) {
 	}
 	bad := 0
 	for _, line := range texts {
-		n := testing.AllocsPerRun(5, func() {
+		// Under -race, sync.Pool.Put drops one item in four at random and
+		// the next Get allocates once. AllocsPerRun returns the floor of
+		// the mean, so over 20 runs those drops round to 0 unless all 20
+		// miss ((1/4)^20 per line); 5 runs failed ~45 % of -race runs. A
+		// real allocation costs at least one per call and still reports 1.
+		n := testing.AllocsPerRun(20, func() {
 			buf, _ = Assemble(buf[:0], line)
 		})
 		if n != 0 {
