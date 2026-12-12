@@ -81,6 +81,9 @@ func TestAssembleReportsSyntaxErrors(t *testing.T) {
 }
 
 func TestAssembleDoesNotAllocate(t *testing.T) {
+	if raceEnabled {
+		t.Skip("sync.Pool drops items at random under -race; the !race lanes (test-386) measure this")
+	}
 	buf := make([]byte, 0, 64)
 	Assemble(buf, "imadd r0, r1, r2, r3") // warm the tables and the pool
 	n := testing.AllocsPerRun(100, func() {
@@ -94,6 +97,9 @@ func TestAssembleDoesNotAllocate(t *testing.T) {
 // Every golden line assembles without allocating, including those whose
 // first candidate form (icsel before fcsel) is refused on the way.
 func TestAssembleGoldenDoesNotAllocate(t *testing.T) {
+	if raceEnabled {
+		t.Skip("sync.Pool drops items at random under -race; the !race lanes (test-386) measure this")
+	}
 	_, texts := loadCases(t)
 	buf := make([]byte, 0, 64)
 	for _, line := range texts {
