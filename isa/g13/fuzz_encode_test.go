@@ -81,9 +81,6 @@ func TestAssembleReportsSyntaxErrors(t *testing.T) {
 }
 
 func TestAssembleDoesNotAllocate(t *testing.T) {
-	if raceEnabled {
-		t.Skip("sync.Pool drops items at random under -race; the !race lanes (test-386) measure this")
-	}
 	buf := make([]byte, 0, 64)
 	Assemble(buf, "imadd r0, r1, r2, r3") // warm the tables and the pool
 	n := testing.AllocsPerRun(100, func() {
@@ -97,9 +94,6 @@ func TestAssembleDoesNotAllocate(t *testing.T) {
 // Every golden line assembles without allocating, including those whose
 // first candidate form (icsel before fcsel) is refused on the way.
 func TestAssembleGoldenDoesNotAllocate(t *testing.T) {
-	if raceEnabled {
-		t.Skip("sync.Pool drops items at random under -race; the !race lanes (test-386) measure this")
-	}
 	_, texts := loadCases(t)
 	buf := make([]byte, 0, 64)
 	for _, line := range texts {
@@ -107,7 +101,12 @@ func TestAssembleGoldenDoesNotAllocate(t *testing.T) {
 	}
 	bad := 0
 	for _, line := range texts {
-		n := testing.AllocsPerRun(5, func() {
+		// Under -race, sync.Pool.Put drops one item in four at random and
+		// the next Get allocates once. AllocsPerRun returns the floor of
+		// the mean, so over 20 runs those drops round to 0 unless all 20
+		// miss ((1/4)^20 per line); 5 runs failed ~45 % of -race runs. A
+		// real allocation costs at least one per call and still reports 1.
+		n := testing.AllocsPerRun(20, func() {
 			buf, _ = Assemble(buf[:0], line)
 		})
 		if n != 0 {
